@@ -1,0 +1,6 @@
+{
+  "name": "SpaceFury",
+  "description": "Pilote ton vaisseau SpaceFury, esquive ou détruis les astéroïdes et les boss de l'espace, et améliore tes powerups dans l'atelier !",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

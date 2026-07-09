@@ -1,0 +1,650 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Users, X, Plus, Key, LogIn, Sparkles, Send, Shield, Zap, AlertCircle, HelpCircle, RefreshCw, Wifi, Radio } from 'lucide-react';
+import { playSound } from '../utils/audio';
+
+interface PlayerInfo {
+  username: string;
+  shipId: string;
+  isHost: boolean;
+  lives: number;
+  score: number;
+  x: number;
+  y: number;
+  activePowerups: string[];
+}
+
+interface MultiplayerMenuProps {
+  username: string;
+  selectedShipId: string;
+  onClose: () => void;
+  onStartMultiplayerGame: (mode: 'coop' | 'pvp', roomCode: string, isHost: boolean, players: PlayerInfo[], ws: WebSocket) => void;
+}
+
+export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
+  username,
+  selectedShipId,
+  onClose,
+  onStartMultiplayerGame,
+}) => {
+  const [activePane, setActivePane] = useState<'selection' | 'lobby'>('selection');
+  const [gameMode, setGameMode] = useState<'coop' | 'pvp'>('coop');
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  
+  // Real-time states
+  const [onlinePlayers, setOnlinePlayers] = useState<string[]>([]);
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [roomPlayers, setRoomPlayers] = useState<PlayerInfo[]>([]);
+  const [invitations, setInvitations] = useState<{ host: string; code: string; mode: 'coop' | 'pvp' }[]>([]);
+  const [discoveredLanRooms, setDiscoveredLanRooms] = useState<{ code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[]>([]);
+
+  const wsRef = useRef<WebSocket | null>(null);
+
+  // Initialize WebSocket connection when entering Multiplayer
+  useEffect(() => {
+    const wsUrl = window.location.origin.replace(/^http/, 'ws');
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      // Authenticate socket with current username
+      ws.send(JSON.stringify({
+        type: 'auth',
+        username
+      }));
+
+      // Pull current online players
+      ws.send(JSON.stringify({
+        type: 'get_online_players'
+      }));
+      
+      setStatusMsg('Connecté au serveur de combat !');
+      setErrorMsg('');
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        
+        switch (data.type) {
+          case 'online_players':
+            // Filter out self
+            setOnlinePlayers(data.players.filter((name: string) => name !== username));
+            break;
+
+          case 'room_created':
+            setRoomCode(data.code);
+            setRoomPlayers(data.players);
+            setGameMode(data.mode);
+            setActivePane('lobby');
+            setStatusMsg(data.isAutoWifi ? `📡 Connecté au réseau local (Hôte : ${data.players.find((p: any) => p.isHost)?.username || 'Inconnu'})` : `Salon créé : CODE ${data.code}`);
+            playSound('powerup');
+            break;
+
+          case 'local_rooms_discovered':
+            setDiscoveredLanRooms(data.rooms);
+            break;
+
+          case 'player_joined':
+            setRoomPlayers(data.players);
+            setStatusMsg(`${data.newPlayer} a rejoint le salon !`);
+            playSound('collect');
+            break;
+
+          case 'player_left':
+            setRoomPlayers(data.players);
+            setStatusMsg(`${data.username} a quitté le salon.`);
+            playSound('shield_break');
+            // If we are now the host (assigned by server)
+            break;
+
+          case 'invited':
+            // Add invitation if not already invited by this host
+            setInvitations((prev) => {
+              if (prev.some((inv) => inv.code === data.code)) return prev;
+              playSound('powerup');
+              return [...prev, { host: data.host, code: data.code, mode: data.mode }];
+            });
+            break;
+
+          case 'game_started':
+            playSound('powerup');
+            // Transition directly to the multiplayer canvas!
+            // Hand over the WebSocket instance to the multiplayer gameplay component
+            if (wsRef.current) {
+              // Remove current listener to avoid conflict with gameplay listeners
+              wsRef.current.onmessage = null;
+              onStartMultiplayerGame(data.mode, roomCode || '', roomPlayers.find(p => p.username === username)?.isHost || false, roomPlayers, wsRef.current);
+            }
+            break;
+
+          case 'error':
+            setErrorMsg(data.message);
+            playSound('shield_break');
+            break;
+            
+          default:
+            break;
+        }
+      } catch (err) {
+        console.error("Error reading websocket response", err);
+      }
+    };
+
+    ws.onerror = () => {
+      setErrorMsg('Erreur de communication avec le serveur.');
+    };
+
+    ws.onclose = () => {
+      setStatusMsg('Déconnecté du serveur.');
+    };
+
+    return () => {
+      // Clean up connection on unmount if we didn't start the game
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && activePane !== 'lobby') {
+        wsRef.current.close();
+      }
+    };
+  }, [username]);
+
+  // Auto-scan for active games on the same local network/hotspot
+  useEffect(() => {
+    if (activePane !== 'selection') return;
+    
+    const triggerScan = () => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'discover_local_rooms' }));
+      }
+    };
+
+    // Scan immediately
+    triggerScan();
+
+    // Re-scan every 4 seconds to detect newly started host hotspots
+    const intervalId = setInterval(triggerScan, 4000);
+    return () => clearInterval(intervalId);
+  }, [activePane]);
+
+  // Action: Connect via local wifi/hotspot automatically
+  const handleAutoConnectLocal = () => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setErrorMsg('Connexion au serveur non établie.');
+      return;
+    }
+    setErrorMsg('');
+    setStatusMsg('Recherche et connexion automatique réseau local...');
+    playSound('collect');
+    
+    wsRef.current.send(JSON.stringify({
+      type: 'join_or_create_local',
+      mode: gameMode,
+      shipId: selectedShipId
+    }));
+  };
+
+  // Action: Create Room
+  const handleCreateRoom = () => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setErrorMsg('Connexion au serveur non établie.');
+      return;
+    }
+    setErrorMsg('');
+    wsRef.current.send(JSON.stringify({
+      type: 'create_room',
+      mode: gameMode,
+      shipId: selectedShipId
+    }));
+  };
+
+  // Action: Join Room
+  const handleJoinRoom = (codeToJoin?: string) => {
+    const targetCode = (codeToJoin || roomCodeInput).toUpperCase().trim();
+    if (!targetCode) {
+      setErrorMsg('Veuillez entrer un code de salon.');
+      return;
+    }
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setErrorMsg('Connexion au serveur non établie.');
+      return;
+    }
+    setErrorMsg('');
+    wsRef.current.send(JSON.stringify({
+      type: 'join_room',
+      code: targetCode,
+      shipId: selectedShipId
+    }));
+    setRoomCode(targetCode);
+    setActivePane('lobby');
+  };
+
+  // Action: Invite Player
+  const handleInvitePlayer = (targetName: string) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !roomCode) return;
+    wsRef.current.send(JSON.stringify({
+      type: 'invite_player',
+      targetUsername: targetName
+    }));
+    setStatusMsg(`Invitation envoyée à ${targetName} !`);
+    playSound('collect');
+  };
+
+  // Action: Accept Invite
+  const handleAcceptInvite = (inv: { host: string; code: string; mode: 'coop' | 'pvp' }) => {
+    // Remove from invitations
+    setInvitations((prev) => prev.filter((i) => i.code !== inv.code));
+    setGameMode(inv.mode);
+    handleJoinRoom(inv.code);
+  };
+
+  // Action: Decline Invite
+  const handleDeclineInvite = (code: string) => {
+    setInvitations((prev) => prev.filter((i) => i.code !== code));
+    playSound('collect');
+  };
+
+  // Action: Start Game (Host only)
+  const handleStartGame = () => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !roomCode) return;
+    wsRef.current.send(JSON.stringify({
+      type: 'start_game'
+    }));
+  };
+
+  // Action: Leave Lobby
+  const handleLeaveLobby = () => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: 'leave_room'
+      }));
+    }
+    setRoomCode(null);
+    setRoomPlayers([]);
+    setActivePane('selection');
+    setErrorMsg('');
+    playSound('collect');
+  };
+
+  const currentHost = roomPlayers.find((p) => p.isHost);
+  const isMeHost = currentHost?.username === username;
+
+  return (
+    <div className="absolute inset-0 bg-slate-950/95 z-40 flex flex-col justify-between p-6 font-rajdhani overflow-y-auto">
+      {/* Top Bar Navigation */}
+      <div className="flex justify-between items-center pb-3 border-b border-slate-900 shrink-0">
+        <div className="flex items-center gap-2">
+          <Users className="w-6 h-6 text-cyan-400" />
+          <h2 className="text-xl font-black font-orbitron text-cyan-400 tracking-wider">
+            MULTIJOUEUR GALACTIQUE
+          </h2>
+        </div>
+        <button
+          onClick={() => {
+            playSound('collect');
+            onClose();
+          }}
+          className="text-slate-400 hover:text-white hover:scale-110 transition-transform cursor-pointer"
+        >
+          <X className="w-6 h-6" />
+        </button>
+      </div>
+
+      {/* Connection and System Status Indicators */}
+      {statusMsg && (
+        <div className="my-1.5 px-3 py-1 bg-slate-900/60 border border-slate-800 rounded-xl text-[10px] font-bold text-slate-400 flex items-center gap-1.5 shrink-0 animate-fade-in justify-center">
+          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+          {statusMsg}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="my-1.5 px-3 py-2 bg-red-950/40 border border-red-500/20 rounded-xl text-xs font-bold text-red-400 flex items-center gap-2 shrink-0 animate-fade-in">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          {errorMsg}
+        </div>
+      )}
+
+      {/* CORE INTERACTIVE PANES */}
+      <div className="flex-1 my-3 overflow-y-auto max-h-[460px] flex flex-col justify-start">
+        <AnimatePresence mode="wait">
+          {activePane === 'selection' ? (
+            <motion.div
+              key="selection"
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              className="space-y-4 w-full max-w-md mx-auto"
+            >
+              {/* Live Invitations Panel */}
+              {invitations.length > 0 && (
+                <div className="space-y-2">
+                  <span className="text-[10px] text-yellow-500 font-black uppercase tracking-widest block text-left ml-1 animate-pulse">
+                    🔔 INVITATIONS EN ATTENTE ({invitations.length}) :
+                  </span>
+                  {invitations.map((inv) => (
+                    <div
+                      key={inv.code}
+                      className="bg-gradient-to-r from-yellow-950/45 to-slate-900 border border-yellow-500/35 p-3 rounded-2xl flex justify-between items-center shadow-lg shadow-yellow-500/5 animate-bounce"
+                    >
+                      <div className="text-left">
+                        <span className="text-yellow-400 font-bold font-orbitron text-xs">👤 {inv.host}</span>
+                        <span className="text-slate-400 text-[10px] block font-semibold mt-0.5">
+                          Mode: {inv.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} (Code: {inv.code})
+                        </span>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => handleDeclineInvite(inv.code)}
+                          className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
+                        >
+                          Refuser
+                        </button>
+                        <button
+                          onClick={() => handleAcceptInvite(inv)}
+                          className="px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-slate-950 rounded-lg text-[10px] font-black cursor-pointer font-orbitron transition-all"
+                        >
+                          Rejoindre
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Box 1: Create a room */}
+              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-left space-y-3.5">
+                <span className="text-[10px] text-cyan-400 font-black uppercase tracking-widest block flex items-center gap-1">
+                  <Plus className="w-3.5 h-3.5 text-cyan-400" />
+                  1. Créer un salon de combat
+                </span>
+
+                {/* Mode Selector */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => {
+                      playSound('collect');
+                      setGameMode('coop');
+                    }}
+                    className={`py-2.5 rounded-xl border font-orbitron font-extrabold text-[11px] flex flex-col items-center justify-center cursor-pointer transition-all ${
+                      gameMode === 'coop'
+                        ? 'bg-cyan-950/40 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.15)]'
+                        : 'bg-slate-950/50 border-slate-850 text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    <span className="text-base">🤝 COOPÉRATIF</span>
+                    <span className="text-[8px] opacity-65 uppercase font-bold tracking-widest mt-0.5">Combat côte-à-côte</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      playSound('collect');
+                      setGameMode('pvp');
+                    }}
+                    className={`py-2.5 rounded-xl border font-orbitron font-extrabold text-[11px] flex flex-col items-center justify-center cursor-pointer transition-all ${
+                      gameMode === 'pvp'
+                        ? 'bg-pink-950/40 border-pink-500 text-pink-300 shadow-[0_0_10px_rgba(236,72,153,0.15)]'
+                        : 'bg-slate-950/50 border-slate-850 text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    <span className="text-base">⚔️ AFFRONTEMENT (PVP)</span>
+                    <span className="text-[8px] opacity-65 uppercase font-bold tracking-widest mt-0.5">Vous contre votre ami</span>
+                  </button>
+                </div>
+
+                <button
+                  onClick={handleCreateRoom}
+                  className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-orbitron font-black text-xs py-3.5 rounded-xl shadow-lg shadow-cyan-500/20 tracking-widest uppercase cursor-pointer flex items-center justify-center gap-2 border border-cyan-300/20"
+                >
+                  <Plus className="w-4 h-4" />
+                  Créer le salon
+                </button>
+              </div>
+
+              {/* Box 2: Join with Code */}
+              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-left space-y-3">
+                <span className="text-[10px] text-emerald-400 font-black uppercase tracking-widest block flex items-center gap-1">
+                  <Key className="w-3.5 h-3.5 text-emerald-400" />
+                  2. Rejoindre via code ami
+                </span>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={roomCodeInput}
+                    onChange={(e) => setRoomCodeInput(e.target.value)}
+                    placeholder="Saisir le Code (Ex: AB8FK)"
+                    maxLength={6}
+                    className="flex-1 bg-slate-950 border-2 border-slate-800 focus:border-emerald-500/70 text-white rounded-xl px-3 py-2 text-sm focus:outline-none transition-all font-orbitron font-bold tracking-widest uppercase text-center placeholder:normal-case placeholder:font-normal placeholder:tracking-normal"
+                  />
+                  <button
+                    onClick={() => handleJoinRoom()}
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-5 rounded-xl font-orbitron font-black text-xs uppercase tracking-wider cursor-pointer flex items-center gap-1 shadow-lg shadow-emerald-500/10"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    Rejoindre
+                  </button>
+                </div>
+              </div>
+
+              {/* Box 3: Wi-Fi / Hotspot Auto Matchmaker */}
+              <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-cyan-950/15 border border-cyan-500/30 p-4 rounded-2xl text-left space-y-3 relative overflow-hidden">
+                <div className="absolute top-2.5 right-2.5 flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-[7px] font-orbitron font-black tracking-widest animate-pulse">
+                  📶 LOCAL LAN
+                </div>
+                
+                <span className="text-[10px] text-cyan-400 font-black uppercase tracking-widest block flex items-center gap-1.5">
+                  <Wifi className="w-3.5 h-3.5 text-cyan-400" />
+                  3. Connexion Réseau Local & Hotspot Mobile (Auto)
+                </span>
+                
+                <p className="text-[10px] text-slate-400 leading-relaxed">
+                  Pas besoin de saisir de code ! Si vos amis partagent le même réseau Wi-Fi ou votre Point d'accès (Hotspot données), cliquez ci-dessous pour être jumelé automatiquement.
+                </p>
+
+                {/* Discovered Lan Rooms Area */}
+                {discoveredLanRooms.length > 0 ? (
+                  <div className="space-y-1.5 my-2">
+                    <span className="text-[8.5px] text-cyan-400 font-black uppercase tracking-wider block flex items-center gap-1">
+                      <Radio className="w-3 h-3 text-cyan-400 animate-pulse" />
+                      SALONS DÉTECTÉS SUR LE RÉSEAU :
+                    </span>
+                    {discoveredLanRooms.map((lanRoom) => (
+                      <div
+                        key={lanRoom.code}
+                        className="bg-slate-950/80 border border-cyan-500/20 p-2 rounded-xl flex justify-between items-center animate-fade-in"
+                      >
+                        <div className="text-left">
+                          <span className="text-white text-xs font-bold">👤 Hôte : {lanRoom.hostName}</span>
+                          <span className="text-slate-500 text-[9px] block">
+                            Mode: {lanRoom.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} • {lanRoom.playerCount}/6 pilotes
+                          </span>
+                        </div>
+                        <button
+                          onClick={() => {
+                            playSound('collect');
+                            handleJoinRoom(lanRoom.code);
+                          }}
+                          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-orbitron font-black text-[9px] px-2.5 py-1 rounded-lg uppercase transition-all tracking-wider cursor-pointer"
+                        >
+                          Rejoindre
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="bg-slate-950/50 border border-slate-850 p-2 rounded-xl text-center text-[9.5px] text-slate-500 font-semibold flex items-center justify-center gap-1.5">
+                    <Radio className="w-3.5 h-3.5 text-cyan-500/65 animate-pulse" />
+                    Radar : Recherche active d'appareils sur le réseau...
+                  </div>
+                )}
+
+                <button
+                  onClick={handleAutoConnectLocal}
+                  className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-orbitron font-black text-xs py-3 rounded-xl shadow-lg shadow-cyan-500/10 tracking-widest uppercase cursor-pointer flex items-center justify-center gap-1.5 border border-cyan-300/15"
+                >
+                  <Wifi className="w-3.5 h-3.5 animate-pulse" />
+                  CONNEXION AUTOMATIQUE WIFI / HOTSPOT
+                </button>
+              </div>
+
+              {/* Waiting status panel */}
+              <div className="bg-slate-900/45 border border-slate-850 p-3 rounded-xl text-center">
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest block">
+                  👤 VOTRE COMPTE PILOTE : <span className="text-cyan-400 font-orbitron font-black">{username}</span>
+                </span>
+                <span className="text-[9px] text-slate-600 block mt-1">
+                  Vous apparaissez connecté en ligne pour vos amis. Vous pouvez attendre une invitation sur cet écran.
+                </span>
+              </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="lobby"
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              className="space-y-4 w-full max-w-md mx-auto text-left"
+            >
+              {/* Room Header Panel */}
+              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-center space-y-2 relative overflow-hidden">
+                <div className="absolute top-2 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-[8px] font-orbitron font-black uppercase">
+                  {gameMode === 'coop' ? '🤝 COOPÉRATIF' : '⚔️ AFFRONTEMENT (PVP)'}
+                </div>
+                
+                <span className="text-slate-500 text-[10px] font-black uppercase tracking-widest block">CODE DU SALON</span>
+                <h3 className="font-orbitron font-black text-4xl text-cyan-400 tracking-widest select-all uppercase">
+                  {roomCode}
+                </h3>
+                <span className="text-[9.5px] text-slate-400 font-medium block">
+                  Donnez ce code à vos amis pour qu'ils puissent vous rejoindre, ou invitez-les directement ci-dessous !
+                </span>
+              </div>
+
+              {/* Room Players list (Max 6) */}
+              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl space-y-3">
+                <div className="flex justify-between items-center border-b border-slate-800 pb-2">
+                  <span className="text-[10px] text-cyan-400 font-black uppercase tracking-widest flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5" />
+                    Membres connectés ({roomPlayers.length} / 6)
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {roomPlayers.map((player) => (
+                    <div
+                      key={player.username}
+                      className="bg-slate-950/80 border border-slate-850 p-2.5 rounded-xl flex justify-between items-center"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold tracking-wide text-white">
+                          👤 {player.username} {player.username === username && <span className="text-cyan-400 text-xs font-bold font-orbitron">(Moi)</span>}
+                        </span>
+                        {player.isHost && (
+                          <span className="bg-amber-500/15 text-yellow-500 border border-yellow-500/20 px-1.5 py-0.5 rounded text-[8px] font-bold font-orbitron">HÔTE</span>
+                        )}
+                      </div>
+                      <div className="text-[9px] text-slate-500 font-semibold uppercase tracking-wider bg-slate-900 px-2 py-0.5 rounded">
+                        Vaisseau: {player.shipId.split('-').join(' ')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Invite Online Friends Panel (Host only, and if there are online users) */}
+              {isMeHost && (
+                <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl space-y-2.5">
+                  <span className="text-[10px] text-yellow-500 font-black uppercase tracking-widest block">
+                    ⚡ INVITER DES AMIS EN LIGNE :
+                  </span>
+                  
+                  {onlinePlayers.length === 0 ? (
+                    <div className="text-center py-2 text-[10.5px] text-slate-600 font-medium bg-slate-950/50 rounded-xl">
+                      Aucun ami disponible en ligne pour l'instant...
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-[140px] overflow-y-auto">
+                      {onlinePlayers.map((name) => {
+                        // Check if already in room
+                        const isInRoom = roomPlayers.some(p => p.username === name);
+                        if (isInRoom) return null;
+                        
+                        return (
+                          <div
+                            key={name}
+                            className="bg-slate-950/90 border border-slate-850 px-3 py-2 rounded-xl flex justify-between items-center"
+                          >
+                            <span className="text-xs font-bold text-slate-300">👤 {name}</span>
+                            <button
+                              onClick={() => handleInvitePlayer(name)}
+                              className="px-2.5 py-1 bg-yellow-500 hover:bg-yellow-400 text-slate-950 rounded-lg text-[9px] font-black font-orbitron tracking-widest uppercase cursor-pointer"
+                            >
+                              Inviter
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Control Action buttons */}
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <button
+                  onClick={handleLeaveLobby}
+                  className="bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 font-bold py-3.5 rounded-xl text-xs uppercase cursor-pointer text-center"
+                >
+                  Quitter le salon
+                </button>
+
+                {isMeHost ? (
+                  <button
+                    onClick={handleStartGame}
+                    disabled={roomPlayers.length < 2}
+                    className={`font-orbitron font-black text-xs py-3.5 rounded-xl shadow-lg tracking-widest uppercase cursor-pointer text-center border ${
+                      roomPlayers.length >= 2
+                        ? 'bg-gradient-to-r from-red-600 to-orange-500 hover:from-red-500 hover:to-orange-400 text-white border-red-500/20 shadow-red-500/10'
+                        : 'bg-slate-800/80 text-slate-500 border-slate-850 shadow-none cursor-not-allowed'
+                    }`}
+                  >
+                    {roomPlayers.length >= 2 ? (
+                      <span className="flex items-center justify-center gap-1.5">
+                        LANCER LE VOL <Send className="w-3.5 h-3.5" />
+                      </span>
+                    ) : (
+                      'Attente d\'amis...'
+                    )}
+                  </button>
+                ) : (
+                  <div className="bg-slate-950/60 border border-slate-850 p-2.5 rounded-xl text-center text-[10px] font-bold text-slate-500 flex items-center justify-center">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1 text-slate-500" />
+                    L'hôte lance le vol...
+                  </div>
+                )}
+              </div>
+
+              {/* Multi-player setup rules summary */}
+              <div className="p-2 bg-slate-950/45 border border-slate-900 rounded-lg text-[8.5px] text-slate-500 leading-relaxed text-center">
+                💡 {gameMode === 'coop' 
+                  ? 'COOPÉRATIF : Tous les pilotes ont 3 vies chacun et se battent côte-à-côte contre les météores et les boss géants. Partagez l’espace !' 
+                  : 'AFFRONTEMENT (PVP) : Divisés de part et d’autre du rideau de protection de 5 plateformes de l’espace. Tirez au travers des ouvertures pour vider les 3 vies de vos rivaux !'
+                }
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Bottom Legal bar */}
+      <div className="border-t border-slate-900 pt-3 flex justify-center text-[8.5px] text-slate-600 shrink-0">
+        SpaceFury Matchmaking Engine © 2026 • Port 3000 Ingress Secure Socket
+      </div>
+    </div>
+  );
+};
