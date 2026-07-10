@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Rocket, Gem, Volume2, VolumeX, Sparkles, Trophy, Plus, Shield, Zap, Sparkle, Eye, RefreshCw, Users } from 'lucide-react';
+import { Rocket, Gem, Volume2, VolumeX, Sparkles, Trophy, Plus, Shield, Zap, Sparkle, Eye, RefreshCw, Users, Download } from 'lucide-react';
 import { SkinsSelector } from './SkinsSelector';
 import { Ship, UpgradesState } from '../types';
 import { playSound } from '../utils/audio';
@@ -47,6 +47,52 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 }) => {
   const [menuTab, setMenuTab] = useState<'decoller' | 'hangar' | 'atelier'>('decoller');
   const activeShip = ships[selectedShipIndex] || ships[0];
+
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [isInstallable, setIsInstallable] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(false);
+
+  useEffect(() => {
+    // Check if app is running in standalone mode (already installed)
+    if (window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone) {
+      setIsInstalled(true);
+    }
+
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+      setIsInstallable(true);
+    };
+
+    const handleAppInstalled = () => {
+      setIsInstalled(true);
+      setIsInstallable(false);
+      setDeferredPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!deferredPrompt) {
+      alert("Pour installer SpaceFury sur votre écran d'accueil :\n\n• Sur iOS (Safari) : Appuyez sur le bouton Partager, puis sur 'Ajouter à l'écran d'accueil'.\n• Sur Chrome ou d'autres navigateurs : Utilisez les options/paramètres de votre navigateur.");
+      return;
+    }
+    playSound('collect');
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setIsInstalled(true);
+      setIsInstallable(false);
+    }
+    setDeferredPrompt(null);
+  };
 
   const getUpgradeCost = (currentLvl: number) => {
     switch (currentLvl) {
@@ -129,6 +175,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <Rocket className="w-8 h-8 rotate-45" style={{ color: activeShip.color }} />
           SpaceFury
         </h1>
+        
         <h2 className="text-[10px] sm:text-xs font-bold tracking-widest font-orbitron text-cyan-400 uppercase mt-0.5 flex items-center justify-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5" />
            AVENTURE GALACTIQUE 
@@ -505,6 +552,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           Dirige ton vaisseau royal SpaceFury au doigt ou avec ton curseur.
         </p>
 
+        {/* PWA Install Button */}
+        {(!isInstalled || isInstallable) && (
+          <div className="w-full max-w-xs mx-auto mt-2 mb-1 px-1">
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={handleInstallClick}
+              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-950/40 via-cyan-900/20 to-blue-950/40 hover:from-cyan-900/30 hover:to-blue-900/30 text-cyan-400 hover:text-cyan-300 font-orbitron font-black text-[10px] py-2.5 px-4 rounded-xl border border-cyan-500/20 hover:border-cyan-400/40 shadow-md shadow-cyan-950/40 transition-all cursor-pointer uppercase tracking-widest"
+            >
+              <Download className="w-3.5 h-3.5 animate-bounce" />
+              Installer l'application (PWA)
+            </motion.button>
+          </div>
+        )}
+
         {/* Bottom helper sound/toggle bar */}
         <div className="flex flex-col items-center gap-2 text-[10px] text-slate-500 border-t border-slate-900/60 pt-2 pb-0.5">
           <button
@@ -525,7 +587,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             )}
           </button>
           <div className="text-[9px] font-orbitron tracking-wider text-slate-600 mt-1">
-            James @ 2026 DJ society
+            Jgames @ 2026 DJ society
           </div>
         </div>
       </div>

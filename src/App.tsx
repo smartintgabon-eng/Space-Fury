@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Shield, Magnet, Clock, Gem, AlertCircle, Heart, Zap, Pause, Play } from 'lucide-react';
+import { Shield, Magnet, Clock, Gem, AlertCircle, Heart, Zap, Pause, Play, Cpu, Keyboard, Activity, Info, Trophy } from 'lucide-react';
 import { MainMenu } from './components/MainMenu';
 import { GameOver } from './components/GameOver';
 import { GameCanvas } from './components/GameCanvas';
@@ -38,6 +38,18 @@ const DEFAULT_UPGRADES: UpgradesState = {
 export default function App() {
   // Game state controllers
   const [gameState, setGameState] = useState<'menu' | 'playing' | 'gameover'>('menu');
+
+  // Clock time string updated every second
+  const [timeString, setTimeString] = useState<string>('');
+  useEffect(() => {
+    const updateTime = () => {
+      const now = new Date();
+      setTimeString(now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    };
+    updateTime();
+    const interval = setInterval(updateTime, 1000);
+    return () => clearInterval(interval);
+  }, []);
   
   // User Accounts & Multiplayer State
   const [username, setUsername] = useState<string | null>(() => {
@@ -85,6 +97,14 @@ export default function App() {
     const saved = localStorage.getItem('cosmic_sound_enabled');
     return saved !== 'false';
   });
+  const [usedPromoCodes, setUsedPromoCodes] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('spacefury_used_promo_codes');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Load account-specific progress
   const loadUserProgress = (name: string) => {
@@ -97,9 +117,10 @@ export default function App() {
         setUnlockedShipsIds(data.unlockedShips ?? ['neon-cyan']);
         setSelectedShipIndex(data.selectedShip ?? 0);
         setUpgrades(data.upgrades ?? DEFAULT_UPGRADES);
+        setUsedPromoCodes(data.usedPromoCodes ?? []);
       } else {
         // First login: save current progression under this brand new account name!
-        saveUserProgress(name, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades);
+        saveUserProgress(name, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes);
       }
     } catch (e) {
       console.error("Error loading account progress", e);
@@ -113,13 +134,15 @@ export default function App() {
     score: number,
     ships: string[],
     selected: number,
-    upg: UpgradesState
+    upg: UpgradesState,
+    promoCodes: string[]
   ) => {
     localStorage.setItem('cosmic_total_gems', String(gems));
     localStorage.setItem('cosmic_best_score', String(score));
     localStorage.setItem('cosmic_unlocked_ships', JSON.stringify(ships));
     localStorage.setItem('cosmic_selected_ship', String(selected));
     localStorage.setItem('spacex_upgrades', JSON.stringify(upg));
+    localStorage.setItem('spacefury_used_promo_codes', JSON.stringify(promoCodes));
 
     if (name) {
       const data = {
@@ -127,7 +150,8 @@ export default function App() {
         bestScore: score,
         unlockedShips: ships,
         selectedShip: selected,
-        upgrades: upg
+        upgrades: upg,
+        usedPromoCodes: promoCodes
       };
       localStorage.setItem(`spacefury_account_${name}`, JSON.stringify(data));
     }
@@ -140,12 +164,14 @@ export default function App() {
     setUnlockedShipsIds(['neon-cyan']);
     setSelectedShipIndex(0);
     setUpgrades(DEFAULT_UPGRADES);
+    setUsedPromoCodes([]);
 
     localStorage.setItem('cosmic_total_gems', '0');
     localStorage.setItem('cosmic_best_score', '0');
     localStorage.setItem('cosmic_unlocked_ships', JSON.stringify(['neon-cyan']));
     localStorage.setItem('cosmic_selected_ship', '0');
     localStorage.setItem('spacex_upgrades', JSON.stringify(DEFAULT_UPGRADES));
+    localStorage.setItem('spacefury_used_promo_codes', JSON.stringify([]));
 
     if (username) {
       const data = {
@@ -153,7 +179,8 @@ export default function App() {
         bestScore: 0,
         unlockedShips: ['neon-cyan'],
         selectedShip: 0,
-        upgrades: DEFAULT_UPGRADES
+        upgrades: DEFAULT_UPGRADES,
+        usedPromoCodes: []
       };
       localStorage.setItem(`spacefury_account_${username}`, JSON.stringify(data));
     }
@@ -162,13 +189,13 @@ export default function App() {
 
   // Auto-save progress effect whenever states change
   useEffect(() => {
-    saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades);
-  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades]);
+    saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes);
+  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes]);
 
   // Robust visibility or exit window save
   useEffect(() => {
     const handleAutoSave = () => {
-      saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades);
+      saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes);
     };
     window.addEventListener('beforeunload', handleAutoSave);
     window.addEventListener('visibilitychange', handleAutoSave);
@@ -176,7 +203,7 @@ export default function App() {
       window.removeEventListener('beforeunload', handleAutoSave);
       window.removeEventListener('visibilitychange', handleAutoSave);
     };
-  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades]);
+  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes]);
 
   // Initialize account load if username exists
   useEffect(() => {
@@ -306,6 +333,63 @@ export default function App() {
     }));
   };
 
+  // Promo Code verification & award system
+  const handleApplyPromoCode = (code: string) => {
+    const cleanCode = code.trim();
+    if (usedPromoCodes.includes(cleanCode)) {
+      return { success: false, message: 'Ce code promo a déjà été utilisé sur ce compte.' };
+    }
+
+    if (cleanCode === 'Jspace14green@dj+') {
+      const newGemsVal = totalGems + 4000;
+      const updatedUnlocked = unlockedShipsIds.includes('phoenix-vert')
+        ? unlockedShipsIds
+        : [...unlockedShipsIds, 'phoenix-vert'];
+      const updatedPromoCodes = [...usedPromoCodes, cleanCode];
+      
+      setTotalGems(newGemsVal);
+      setUnlockedShipsIds(updatedUnlocked);
+      setUsedPromoCodes(updatedPromoCodes);
+      playSound('powerup');
+      return { 
+        success: true, 
+        message: 'Félicitations ! Vous avez déverrouillé le "Phoenix Vert" et obtenu 4000 Émeraudes ! 🚀✨' 
+      };
+    } 
+    
+    if (cleanCode === 'Dapp12blue@djspace') {
+      const newGemsVal = totalGems + 4000;
+      const updatedUnlocked = unlockedShipsIds.includes('eclair-diamant')
+        ? unlockedShipsIds
+        : [...unlockedShipsIds, 'eclair-diamant'];
+      const updatedPromoCodes = [...usedPromoCodes, cleanCode];
+
+      setTotalGems(newGemsVal);
+      setUnlockedShipsIds(updatedUnlocked);
+      setUsedPromoCodes(updatedPromoCodes);
+      playSound('powerup');
+      return { 
+        success: true, 
+        message: 'Félicitations ! Vous avez déverrouillé l’"Éclair Diamant" et obtenu 4000 Émeraudes ! ⚡💎' 
+      };
+    } 
+    
+    if (cleanCode === 'Moneyejj@dj2024in') {
+      const newGemsVal = totalGems + 1500;
+      const updatedPromoCodes = [...usedPromoCodes, cleanCode];
+
+      setTotalGems(newGemsVal);
+      setUsedPromoCodes(updatedPromoCodes);
+      playSound('powerup');
+      return { 
+        success: true, 
+        message: 'Félicitations ! Vous avez obtenu 1500 Émeraudes supplémentaires ! 💚💰' 
+      };
+    }
+
+    return { success: false, message: 'Code promo invalide.' };
+  };
+
   const activeShip = SHIPS[selectedShipIndex] || SHIPS[0];
 
   // Helper formatting score with sleek zeros
@@ -313,13 +397,144 @@ export default function App() {
     return String(val).padStart(5, '0');
   };
 
+  const activeWeapon = {
+    'neon-cyan': { type: 'FUSION MONO-LASER', action: 'Faisceau colossal continu' },
+    'neon-pink': { type: 'DOUBLE FULGURANCE', action: 'Double-tir rose azimuté' },
+    'neon-gold': { type: 'TRIPLE ONDE SACRÉE', action: 'Ondes de choc dorées' },
+    'phoenix-vert': { type: 'BURST PLASMA TRIPLE', action: 'Plasma vert haute énergie' },
+    'eclair-diamant': { type: 'ÉCLAIR PERFORANT', action: 'Lasers traversant obstacles' },
+    'orion-jet': { type: 'TRIPLE INCENDIAIRE', action: 'Tir triple incendiaire' },
+    'faucon-4': { type: 'QUADRUPLE LOURD', action: 'Projectiles blancs massifs' },
+    'split-fire': { type: 'TRIPLE SUR-CADENCÉ', action: 'Tir triple sur-cadencé' }
+  }[activeShip.id] || { type: 'LASER UNIFIÉ', action: 'Surcharges de plasma standard' };
+
   return (
-    <div className="w-full h-[100dvh] overflow-hidden bg-[#070716] flex items-center justify-center relative select-none p-0 md:p-4 text-slate-100 font-rajdhani">
+    <div className="w-full h-[100dvh] overflow-hidden bg-[#070716] flex items-center justify-center gap-6 relative select-none p-0 md:p-4 text-slate-100 font-rajdhani">
       
       {/* BACKGROUND GRAPHIC ORNAMENT FOR DESKTOP SESSIONS */}
       <div className="absolute inset-0 z-0 opacity-15 pointer-events-none hidden md:block overflow-hidden">
         <div className="absolute top-[20%] left-[10%] w-[380px] h-[380px] bg-cyan-700/30 rounded-full blur-[120px] animate-pulse" />
         <div className="absolute bottom-[20%] right-[10%] w-[420px] h-[420px] bg-pink-700/30 rounded-full blur-[140px] animate-pulse" style={{ animationDuration: '8s' }} />
+      </div>
+
+      {/* LEFT SIDEBAR: INSTRUMENTS DE BORD / COCKPIT COUPLING (Only on lg screens) */}
+      <div className="hidden lg:flex flex-col justify-between w-64 h-[95dvh] max-h-[860px] bg-[#050514]/95 border border-cyan-500/20 p-5 rounded-3xl shadow-xl shadow-cyan-950/20 shrink-0 select-none overflow-hidden relative">
+        {/* Tech Corner brackets */}
+        <div className="absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 border-cyan-500/40" />
+        <div className="absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 border-cyan-500/10" />
+        <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-cyan-500/10" />
+        <div className="absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 border-cyan-500/40" />
+        
+        {/* TOP STATUS HEADER */}
+        <div>
+          <div className="flex items-center gap-2 mb-1.5">
+            <span className="w-2 h-2 rounded-full bg-cyan-500 animate-ping" />
+            <h3 className="font-orbitron font-black text-xs tracking-widest text-cyan-400">
+              CONSOLE PILOTE
+            </h3>
+          </div>
+          <div className="text-[10px] text-slate-400 font-mono flex flex-col gap-1 border-b border-slate-900 pb-3">
+            <div className="flex justify-between">
+              <span>HULL STATUS :</span>
+              <span className={currentIntegrity <= 25 ? 'text-red-500 animate-pulse font-bold' : 'text-cyan-400'}>
+                {gameState === 'playing' ? `${currentIntegrity}%` : 'DOCKING_OK'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span>PILOT :</span>
+              <span className="text-white font-semibold truncate max-w-[100px]">
+                {username || 'ANONYMOUS'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span>TIME TCK :</span>
+              <span className="text-cyan-300">{timeString || '00:00:00'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>SIGNAL :</span>
+              <span className="text-emerald-400">ONLINE // SECURE</span>
+            </div>
+          </div>
+        </div>
+
+        {/* SHIP HOLOGRAPHIC DIAGNOSTIC */}
+        <div className="my-3">
+          <div className="text-[10px] font-orbitron font-bold text-slate-500 tracking-wider mb-2 uppercase">
+            REPRÉSENTATION HOLOGRAPHIQUE
+          </div>
+          
+          <div className="w-full aspect-video border border-slate-800/80 rounded-2xl bg-slate-950/85 relative flex flex-col justify-center items-center p-2 overflow-hidden shadow-inner group">
+            {/* Hologram horizontal line scanlines overlay */}
+            <div className="absolute inset-0 bg-[linear-gradient(rgba(18,16,16,0)_50%,rgba(0,0,0,0.25)_50%)] bg-[length:100%_4px] pointer-events-none opacity-20" />
+            
+            <motion.div
+              key={activeShip.id}
+              animate={{ 
+                y: [0, -6, 0],
+                rotate: [0, 4, -4, 0],
+                filter: [
+                  `drop-shadow(0 0 6px ${activeShip.color}aa)`,
+                  `drop-shadow(0 0 15px ${activeShip.glow})`,
+                  `drop-shadow(0 0 6px ${activeShip.color}aa)`
+                ]
+              }}
+              transition={{ repeat: Infinity, duration: 4.5, ease: "easeInOut" }}
+              className="z-10 flex items-center justify-center transform scale-110"
+            >
+              <svg width="100" height="54" viewBox="0 0 120 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <motion.path 
+                  animate={{ opacity: [0.7, 1.0, 0.7], scaleX: [0.95, 1.3, 0.95] }}
+                  transition={{ repeat: Infinity, duration: 0.12 }}
+                  d="M12 32 L2 27 L2 37 Z" 
+                  fill={activeShip.color} 
+                />
+                <path d="M14 32 L8 30 L8 34 Z" fill="#ffffff" />
+                <path d="M15 22 Q45 13 85 23 L98 32 L85 41 Q45 51 15 42 Z" fill="#0b0f19" stroke={activeShip.color} strokeWidth="3.2" />
+                <path d="M42 20 L22 2 L38 2 L56 18 Z" fill={activeShip.color} />
+                <path d="M42 44 L22 62 L38 62 L56 46 Z" fill={activeShip.color} />
+                <path d="M30 32 L80 32" stroke={activeShip.glow} strokeWidth="3" strokeLinecap="round" />
+                <path d="M68 23 Q78 25 86 32 Q78 39 68 41 Z" fill="#ffffff" opacity="0.9" />
+              </svg>
+            </motion.div>
+            
+            <div className="absolute bottom-1.5 left-2 right-2 flex justify-between items-center text-[8px] font-mono tracking-widest text-slate-500">
+              <span>HOLO_REG: {activeShip.id.toUpperCase()}</span>
+              <span className="animate-pulse" style={{ color: activeShip.color }}>SCANNING...</span>
+            </div>
+          </div>
+        </div>
+
+        {/* SHIP SPECIFICATIONS CARD */}
+        <div className="flex flex-col gap-2 bg-slate-900/30 p-3 rounded-2xl border border-slate-900">
+          <div className="flex items-center gap-1.5">
+            <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="text-[10px] font-orbitron font-extrabold tracking-widest text-slate-400">CARACTÉRISTIQUES</span>
+          </div>
+          <div className="text-[11px] leading-relaxed">
+            <div className="text-white font-bold">{activeShip.name}</div>
+            <div className="text-cyan-400 font-mono text-[9px] uppercase tracking-wider mb-1.5">{activeWeapon.type}</div>
+            <div className="text-slate-400 text-[10px]">
+              <span className="text-amber-400 font-bold">TALENT ULTIME :</span><br />
+              {activeWeapon.action}
+            </div>
+          </div>
+        </div>
+
+        {/* LOG BOOK / STATS AT BOTTOM */}
+        <div className="border-t border-slate-900 pt-3 flex flex-col gap-2 mt-auto">
+          <div className="flex justify-between items-center text-[11px]">
+            <span className="text-slate-400 flex items-center gap-1">
+              <Trophy className="w-3 h-3 text-amber-500" /> MEILLEUR SCORE :
+            </span>
+            <span className="font-orbitron font-black text-cyan-400">{bestScore}</span>
+          </div>
+          <div className="flex justify-between items-center text-[11px]">
+            <span className="text-slate-400 flex items-center gap-1">
+              <Gem className="w-3 h-3 text-emerald-400" /> ÉMERAUDES GLOBAL :
+            </span>
+            <span className="font-orbitron font-black text-emerald-400">{totalGems}</span>
+          </div>
+        </div>
       </div>
 
       {/* COMPACT CABINET GAME CONTAINER ASPECT RATIO */}
@@ -643,6 +858,7 @@ export default function App() {
             localStorage.removeItem('spacefury_username');
           }}
           onRebirth={handleRebirth}
+          onApplyPromoCode={handleApplyPromoCode}
         />
 
         {/* MULTIPLAYER HUB DIALOG */}
@@ -665,6 +881,99 @@ export default function App() {
         )}
 
       </div>
+
+      {/* RIGHT SIDEBAR: UPGRADES WORKSHOP & CONTROLS STATION (Only on lg screens) */}
+      <div className="hidden lg:flex flex-col justify-between w-64 h-[95dvh] max-h-[860px] bg-[#050514]/95 border border-pink-500/20 p-5 rounded-3xl shadow-xl shadow-pink-950/20 shrink-0 select-none overflow-hidden relative">
+        {/* Tech Corner brackets */}
+        <div className="absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 border-pink-500/40" />
+        <div className="absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 border-pink-500/10" />
+        <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-pink-500/10" />
+        <div className="absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 border-pink-500/40" />
+
+        {/* WORKSHOP LEVEL INDICATOR */}
+        <div>
+          <div className="flex items-center gap-2 mb-2">
+            <Activity className="w-3.5 h-3.5 text-pink-400" />
+            <h3 className="font-orbitron font-black text-xs tracking-widest text-pink-400">
+              ATELIER D'ARMES
+            </h3>
+          </div>
+          
+          <div className="flex flex-col gap-3">
+            {[
+              { label: 'Bouclier 🛡️', lvl: upgrades.shield.duration },
+              { label: 'Aimant 🧲', lvl: upgrades.magnet.power },
+              { label: 'Ralenti ⏱️', lvl: upgrades.slowmo.power },
+              { label: 'Tir Laser ⚡', lvl: upgrades.shoot.power },
+              { label: 'Soin 🩹', lvl: upgrades.repair.power },
+            ].map((upg, i) => (
+              <div key={i} className="text-[10px] font-mono">
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>{upg.label.toUpperCase()}</span>
+                  <span className="text-pink-400 font-bold font-orbitron">LVL {upg.lvl}/5</span>
+                </div>
+                {/* 5-step grid row visualizer */}
+                <div className="grid grid-cols-5 gap-1">
+                  {[1, 2, 3, 4, 5].map((step) => (
+                    <div 
+                      key={step} 
+                      className={`h-1.5 rounded-sm transition-all duration-300 ${
+                        step <= upg.lvl 
+                          ? 'bg-pink-500 shadow-[0_0_5px_rgba(236,72,153,0.8)]' 
+                          : 'bg-slate-900 border border-slate-800'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* CONTROLS GUIDE STATION */}
+        <div className="flex flex-col gap-2.5 bg-slate-900/30 p-3.5 rounded-2xl border border-slate-900/80 my-4">
+          <div className="flex items-center gap-1.5 border-b border-slate-900 pb-1.5">
+            <Keyboard className="w-3.5 h-3.5 text-pink-400" />
+            <span className="text-[10px] font-orbitron font-extrabold tracking-widest text-slate-300">COMMANDES PILOTE</span>
+          </div>
+          
+          <div className="flex flex-col gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center justify-between gap-2">
+              <span>Se déplacer :</span>
+              <div className="flex gap-1">
+                <span className="px-1 py-0.5 bg-slate-950 border border-slate-800 rounded text-slate-300 font-bold font-mono text-[9px]">←</span>
+                <span className="px-1 py-0.5 bg-slate-950 border border-slate-800 rounded text-slate-300 font-bold font-mono text-[9px]">→</span>
+                <span className="px-1 py-0.5 bg-slate-950 border border-slate-800 rounded text-slate-300 font-bold font-mono text-[9px]">↑</span>
+                <span className="px-1 py-0.5 bg-slate-950 border border-slate-800 rounded text-slate-300 font-bold font-mono text-[9px]">↓</span>
+              </div>
+            </div>
+            
+            <div className="flex items-center justify-between gap-2 text-[9px]">
+              <span>Touches clavier :</span>
+              <span className="text-white font-mono font-bold bg-slate-950 border border-slate-800 px-1.5 py-0.5 rounded">Z Q S D</span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span>Tirer Ultimate :</span>
+              <span className="text-white font-mono font-bold bg-slate-950 border border-slate-800 px-2 py-0.5 rounded text-[9px]">ESPACE</span>
+            </div>
+
+            <div className="text-[9px] text-slate-500 italic mt-1 leading-normal border-t border-slate-900/60 pt-1.5">
+              💡 Vous pouvez aussi glisser le curseur ou presser l'écran tactile pour un guidage ultra-précis !
+            </div>
+          </div>
+        </div>
+
+        {/* SMART TV & DEVICE FOOTER NOTICE */}
+        <div className="border-t border-slate-900 pt-3 text-[10px] text-slate-500 font-mono text-center flex flex-col gap-0.5">
+          <div className="flex justify-center items-center gap-1">
+            <Info className="w-3 h-3 text-slate-500" />
+            <span>AFFICHAGE AUTO-ADAPTÉ</span>
+          </div>
+          <div>CONSOLE / TV / PC / PHONE</div>
+        </div>
+      </div>
+
     </div>
   );
 }

@@ -17,6 +17,7 @@ interface AccountManagerProps {
   onLogin: (name: string) => void;
   onLogout: () => void;
   onRebirth: () => void;
+  onApplyPromoCode: (code: string) => { success: boolean; message: string };
 }
 
 export const AccountManager: React.FC<AccountManagerProps> = ({
@@ -28,10 +29,13 @@ export const AccountManager: React.FC<AccountManagerProps> = ({
   onLogin,
   onLogout,
   onRebirth,
+  onApplyPromoCode,
 }) => {
   const [inputName, setInputName] = useState('');
   const [showRebirthConfirm, setShowRebirthConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [promoFeedback, setPromoFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -160,6 +164,45 @@ export const AccountManager: React.FC<AccountManagerProps> = ({
                 </button>
               </form>
             )}
+
+            {/* Promo Code Entry Form */}
+            <div className="border-t border-slate-800/80 pt-4 text-left space-y-2">
+              <label className="text-xs text-slate-400 font-bold uppercase tracking-widest block ml-1">
+                🎟️ Code Promo Récompense
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={promoCodeInput}
+                  onChange={(e) => {
+                    setPromoCodeInput(e.target.value);
+                    setPromoFeedback(null);
+                  }}
+                  placeholder="Saisir un code promo..."
+                  className="flex-1 bg-slate-950 border-2 border-slate-800 focus:border-cyan-500/70 text-white rounded-xl px-3 py-2 text-xs focus:outline-none transition-all font-orbitron font-semibold tracking-wider"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('collect');
+                    if (!promoCodeInput.trim()) return;
+                    const res = onApplyPromoCode(promoCodeInput);
+                    setPromoFeedback(res);
+                    if (res.success) {
+                      setPromoCodeInput('');
+                    }
+                  }}
+                  className="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-orbitron font-black text-xs px-4 py-2 rounded-xl shadow-md transition-all uppercase cursor-pointer"
+                >
+                  Valider
+                </button>
+              </div>
+              {promoFeedback && (
+                <p className={`text-[11px] font-bold mt-1 ml-1 leading-normal ${promoFeedback.success ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {promoFeedback.message}
+                </p>
+              )}
+            </div>
 
             {/* Rebirth / Renaissance Button */}
             <div className="border-t border-slate-800/80 pt-4 space-y-2">
