@@ -52,6 +52,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [isInstallable, setIsInstallable] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
 
+  const [showInstallModal, setShowInstallModal] = useState(false);
+
   useEffect(() => {
     // Check if app is running in standalone mode (already installed)
     if (window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone) {
@@ -81,7 +83,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const handleInstallClick = async () => {
     if (!deferredPrompt) {
-      alert("⚠️ L'installation automatique est bloquée ici.\n\nPour installer SpaceFury :\n1. Ouvrez l'application dans un NOUVEL ONGLET (icône ↗️ en haut à droite).\n2. Sur Android/Chrome : Un bouton d'installation apparaîtra.\n3. Sur iOS (Safari) : Appuyez sur le bouton Partager ➔ 'Sur l'écran d'accueil'.");
+      setShowInstallModal(true);
       return;
     }
     playSound('collect');
@@ -596,6 +598,52 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Custom Install Instructions Modal */}
+      {showInstallModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-slate-900 border border-cyan-500/30 rounded-2xl p-6 max-w-sm w-full shadow-2xl relative"
+          >
+            <h3 className="text-xl font-orbitron font-black text-cyan-400 mb-4 flex items-center gap-2">
+              <Download className="w-5 h-5" />
+              Installation de SpaceFury
+            </h3>
+            
+            <div className="space-y-4 text-sm text-slate-300">
+              <p className="bg-orange-500/10 text-orange-400 border border-orange-500/20 p-3 rounded-lg text-xs leading-relaxed">
+                ⚠️ <strong className="font-bold">L'installation automatique est bloquée.</strong> Vous visualisez actuellement le jeu dans un environnement de prévisualisation (iframe), ce qui empêche le navigateur d'afficher la fenêtre d'installation native pour des raisons de sécurité.
+              </p>
+              
+              <div className="bg-slate-800/50 p-4 rounded-lg border border-slate-700/50 space-y-3">
+                <p className="font-semibold text-white">Pour installer l'application :</p>
+                
+                <ol className="list-decimal pl-5 space-y-2 text-xs">
+                  <li>
+                    Ouvrez cette application dans un <strong className="text-cyan-400">nouvel onglet</strong> de votre navigateur. (Cherchez une icône <strong className="text-cyan-400">↗️</strong> ou copiez le lien).
+                  </li>
+                  <li className="pt-2">
+                    Une fois dans le nouvel onglet :
+                    <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-400">
+                      <li><strong className="text-white">Android / Chrome :</strong> Cliquez sur le bouton "Installer l'application" ou cherchez l'option "Installer l'application" dans le menu (⋮).</li>
+                      <li><strong className="text-white">iOS / Safari :</strong> Appuyez sur le bouton de partage (Carré avec flèche) puis sur "Sur l'écran d'accueil".</li>
+                    </ul>
+                  </li>
+                </ol>
+              </div>
+            </div>
+            
+            <button
+              onClick={() => setShowInstallModal(false)}
+              className="mt-6 w-full py-3 bg-slate-800 hover:bg-slate-700 text-white font-orbitron font-bold rounded-xl transition-colors"
+            >
+              J'ai compris
+            </button>
+          </motion.div>
+        </div>
+      )}
     </motion.div>
   );
 };
