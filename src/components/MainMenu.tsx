@@ -81,17 +81,22 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const handleInstallClick = async () => {
     if (!deferredPrompt) {
-      alert("Pour installer SpaceFury sur votre écran d'accueil :\n\n• Sur iOS (Safari) : Appuyez sur le bouton Partager, puis sur 'Ajouter à l'écran d'accueil'.\n• Sur Chrome ou d'autres navigateurs : Utilisez les options/paramètres de votre navigateur.");
+      alert("⚠️ L'installation automatique est bloquée ici.\n\nPour installer SpaceFury :\n1. Ouvrez l'application dans un NOUVEL ONGLET (icône ↗️ en haut à droite).\n2. Sur Android/Chrome : Un bouton d'installation apparaîtra.\n3. Sur iOS (Safari) : Appuyez sur le bouton Partager ➔ 'Sur l'écran d'accueil'.");
       return;
     }
     playSound('collect');
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setIsInstallable(false);
+    
+    try {
+      await deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setIsInstalled(true);
+        setIsInstallable(false);
+      }
+      setDeferredPrompt(null);
+    } catch (err) {
+      console.error('Erreur lors de l\'installation:', err);
     }
-    setDeferredPrompt(null);
   };
 
   const getUpgradeCost = (currentLvl: number) => {
@@ -553,7 +558,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </p>
 
         {/* PWA Install Button */}
-        {(!isInstalled || isInstallable) && (
+        {(!isInstalled) && (
           <div className="w-full max-w-xs mx-auto mt-2 mb-1 px-1">
             <motion.button
               whileHover={{ scale: 1.02 }}

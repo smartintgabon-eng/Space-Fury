@@ -45,9 +45,11 @@ async function startServer() {
 
   // Handle HTTP requests upgrade to WebSockets
   httpServer.on('upgrade', (request, socket, head) => {
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      wss.emit('connection', ws, request);
-    });
+    if (request.url?.startsWith('/multiplayer')) {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
   });
 
   // API Route for health and active rooms check
