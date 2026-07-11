@@ -85,4 +85,5 @@ export interface Particle {
   color: string;
   alpha: number;
   decay: number;
+  text?: string;
 }

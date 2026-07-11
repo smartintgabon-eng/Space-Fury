@@ -111,38 +111,43 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const powerupMeta = [
     {
       id: 'shield' as keyof UpgradesState,
-      name: 'Shield / Bouclier 🛡️',
+      name: 'Bouclier 🛡️',
       desc: 'Bloque les collisions dures.',
       durationLabel: 'Durée',
-      powerLabel: 'Blindage %',
+      powerLabel: 'Résistance',
+      hasDuration: true,
     },
     {
       id: 'magnet' as keyof UpgradesState,
-      name: 'Magnet / Aimant 🧲',
+      name: 'Aimant 🧲',
       desc: 'Attire toutes les émeraudes.',
       durationLabel: 'Durée',
       powerLabel: 'Portée',
+      hasDuration: true,
     },
     {
       id: 'slowmo' as keyof UpgradesState,
-      name: 'SlowMo / Ralenti ⏱️',
+      name: 'Ralenti ⏱️',
       desc: 'Ralentit le défilement.',
       durationLabel: 'Durée',
       powerLabel: 'Efficacité',
+      hasDuration: true,
     },
     {
       id: 'repair' as keyof UpgradesState,
-      name: 'Blindage+ / Soin 🩹',
+      name: 'Soin 🩹',
       desc: 'Répare l’intégrité du vaisseau.',
       durationLabel: 'Chance',
       powerLabel: 'PV Soin',
+      hasDuration: false,
     },
     {
       id: 'shoot' as keyof UpgradesState,
-      name: 'Shoot / Tirs Lasers ⚡',
+      name: 'Tirs Lasers ⚡',
       desc: 'Détruit les menaces en continu.',
       durationLabel: 'Durée',
-      powerLabel: 'Fréquence',
+      powerLabel: 'Puissance',
+      hasDuration: true,
     },
   ];
 
@@ -423,8 +428,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     </div>
                   </div>
                   
-                  <div className="grid grid-cols-3 gap-2 text-[9.5px]">
+                  <div className={`grid ${p.hasDuration ? 'grid-cols-3' : 'grid-cols-2'} gap-2 text-[9.5px]`}>
                     {/* STAT Duration upgraded */}
+                    {p.hasDuration && (
                     <div className="flex flex-col space-y-1 bg-slate-950/60 p-2 rounded-xl border border-slate-850">
                       <span className="text-slate-400 font-bold truncate">{p.durationLabel}</span>
                       <div className="flex items-center space-x-0.5 my-1">
@@ -449,6 +455,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                         <span className="text-[8px] text-yellow-500 font-bold block mt-1 uppercase text-center bg-yellow-500/10 rounded py-0.5 border border-yellow-500/20">MAX</span>
                       )}
                     </div>
+                    )}
 
                     {/* STAT Spawn chance upgraded */}
                     <div className="flex flex-col space-y-1 bg-slate-950/60 p-2 rounded-xl border border-slate-850">

@@ -203,6 +203,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     return baseMs + (lvl - 1) * 1600; // Each Level adds +1.6 seconds to duration
   };
 
+  const getShieldResistanceDurationDecrease = () => {
+    const lvl = upgradesRef.current.shield?.power || 1;
+    switch(lvl) {
+      case 1: return 10000;
+      case 2: return 6000;
+      case 3: return 4000;
+      case 4: return 2500;
+      case 5: return 1500;
+      default: return 10000;
+    }
+  };
+
   const getMagnetRadius = () => {
     const lvl = upgradesRef.current.magnet?.power || 1;
     return 130 + (lvl - 1) * 35; // Magnet field expands from 130px to 270px
@@ -1221,19 +1233,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (distance < normalCrashRadius) {
             if (powerupShield.current > 0) {
-              powerupShield.current = 0; // Shield breaks
-              playSound('shield_break');
-              for (let i = 0; i < 25; i++) {
-                particles.current.push({
-                  x: hazard.x,
-                  y: hazard.y,
-                  vx: Math.random() * 8 - 4,
-                  vy: Math.random() * 8 - 4,
-                  radius: Math.random() * 4 + 1,
-                  color: '#22d3ee',
-                  alpha: 1.0,
-                  decay: Math.random() * 0.04 + 0.03,
-                });
+              const loss = getShieldResistanceDurationDecrease();
+              powerupShield.current -= loss;
+              if (powerupShield.current <= 0) {
+                powerupShield.current = 0; // Shield breaks
+                playSound('shield_break');
+                for (let i = 0; i < 25; i++) {
+                  particles.current.push({
+                    x: hazard.x,
+                    y: hazard.y,
+                    vx: Math.random() * 8 - 4,
+                    vy: Math.random() * 8 - 4,
+                    radius: Math.random() * 4 + 1,
+                    color: '#22d3ee',
+                    alpha: 1.0,
+                    decay: Math.random() * 0.04 + 0.03,
+                  });
+                }
+              } else {
+                playSound('hit');
+                // Absorb visual effect
+                for (let i = 0; i < 15; i++) {
+                  particles.current.push({
+                    x: hazard.x,
+                    y: hazard.y,
+                    vx: Math.random() * 6 - 3,
+                    vy: Math.random() * 6 - 3,
+                    radius: Math.random() * 3 + 1,
+                    color: '#38bdf8',
+                    alpha: 1.0,
+                    decay: Math.random() * 0.05 + 0.04,
+                  });
+                }
               }
             } else {
               const diff = difficultyRef.current;
@@ -1469,20 +1500,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             
             const earnedMs = getPowerUpDuration(pow.type, 10000); // base: 10s default
 
+            let powerupText = '';
+
             if (pow.type === 'shield') {
               powerupShield.current = earnedMs;
+              powerupText = `BOUCLIER ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'magnet') {
               powerupMagnet.current = earnedMs;
+              powerupText = `AIMANT ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'slowmo') {
               powerupSlowMo.current = earnedMs;
+              powerupText = `RALENTI ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'shoot') {
               powerupShoot.current = earnedMs;
               lastShootTime.current = 0; // Trigger auto fire sequence immediately
+              powerupText = `LASERS ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'repair') {
               // Blindage+: repairs a percentage immediately
               const heal = getRepairHealPercentage();
               integrity.current = Math.min(100, integrity.current + heal);
+              powerupText = `SOIN +${heal} PV`;
             }
+
+            // Spawn text particle
+            particles.current.push({
+              x: pow.x,
+              y: pow.y - 20,
+              vx: 0,
+              vy: -1.5,
+              radius: 0,
+              color: pow.color,
+              alpha: 1.5, // longer life
+              decay: 0.015,
+              text: powerupText
+            });
 
             // Explode sparkles
             for (let i = 0; i < 20; i++) {
@@ -1752,8 +1803,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const contactRadius = enemy.isMegaBoss ? 90 : (enemy.isBoss ? 45 : 28);
 
           if (distance < contactRadius) {
-            integrity.current = Math.max(0, integrity.current - (enemy.isMegaBoss ? 100 : (enemy.isBoss ? 40 : 20)));
-            playSound('hit');
+            if (powerupShield.current > 0) {
+              const loss = getShieldResistanceDurationDecrease();
+              powerupShield.current -= loss;
+              
+              if (powerupShield.current <= 0) {
+                powerupShield.current = 0;
+                playSound('shield_break');
+              } else {
+                playSound('hit');
+              }
+              
+              for (let i = 0; i < 20; i++) {
+                particles.current.push({
+                  x: enemy.x,
+                  y: enemy.y,
+                  vx: Math.random() * 8 - 4,
+                  vy: Math.random() * 8 - 4,
+                  radius: Math.random() * 4 + 1,
+                  color: '#22d3ee',
+                  alpha: 1.0,
+                  decay: Math.random() * 0.05 + 0.04,
+                });
+              }
+            } else {
+              integrity.current = Math.max(0, integrity.current - (enemy.isMegaBoss ? 100 : (enemy.isBoss ? 40 : 20)));
+              playSound('hit');
+            }
+            
             enemy.hp -= 40; // deal mutual collision damage to invaders as well
             if (enemy.hp <= 0) {
               // burst emerald drops
@@ -1821,8 +1898,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (distance < bul.radius + 15) {
             if (powerupShield.current > 0) {
               // Shield takes impact with absolutely zero structural hull damage!
-              powerupShield.current = Math.max(0, powerupShield.current - 1000); // subtracts 1 second value absorption
-              playSound('shield_break');
+              const loss = getShieldResistanceDurationDecrease() / 3;
+              powerupShield.current -= loss;
+              
+              if (powerupShield.current <= 0) {
+                powerupShield.current = 0;
+                playSound('shield_break');
+              } else {
+                playSound('hit');
+              }
+              
+              // Hit visual effect
+              for (let i = 0; i < 8; i++) {
+                particles.current.push({
+                  x: bul.x,
+                  y: bul.y,
+                  vx: Math.random() * 4 - 2,
+                  vy: Math.random() * 4 - 2,
+                  radius: Math.random() * 2 + 1,
+                  color: '#38bdf8',
+                  alpha: 1.0,
+                  decay: Math.random() * 0.05 + 0.04,
+                });
+              }
             } else {
               const diff = difficultyRef.current;
               const dmgValue = diff === 'easy' ? 6 : (diff === 'medium' ? 8 : 10);
@@ -2173,12 +2271,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (p.alpha <= 0) return false;
 
         ctx.save();
-        ctx.globalAlpha = p.alpha;
+        ctx.globalAlpha = Math.min(1, Math.max(0, p.alpha));
         ctx.fillStyle = p.color;
         
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-        ctx.fill();
+        if (p.text) {
+          ctx.font = 'bold 16px "Orbitron", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(p.text, p.x, p.y);
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
         
         ctx.restore();
         return true;

@@ -335,21 +335,11 @@ export default function App() {
 
   // Promo Code verification & award system
   const handleApplyPromoCode = (code: string) => {
-    const cleanCode = code.trim();
-    if (usedPromoCodes.includes(cleanCode)) {
-      return { success: false, message: 'Ce code promo a déjà été utilisé sur ce compte.' };
-    }
+    const cleanCode = code.trim().toLowerCase();
 
-    if (cleanCode === 'Jspace14green@dj+') {
-      const newGemsVal = totalGems + 4000;
-      const updatedUnlocked = unlockedShipsIds.includes('phoenix-vert')
-        ? unlockedShipsIds
-        : [...unlockedShipsIds, 'phoenix-vert'];
-      const updatedPromoCodes = [...usedPromoCodes, cleanCode];
-      
-      setTotalGems(newGemsVal);
-      setUnlockedShipsIds(updatedUnlocked);
-      setUsedPromoCodes(updatedPromoCodes);
+    if (cleanCode === 'jspace14v') {
+      setTotalGems(prev => prev + 4000);
+      setUnlockedShipsIds(prev => prev.includes('phoenix-vert') ? prev : [...prev, 'phoenix-vert']);
       playSound('powerup');
       return { 
         success: true, 
@@ -357,16 +347,9 @@ export default function App() {
       };
     } 
     
-    if (cleanCode === 'Dapp12blue@djspace') {
-      const newGemsVal = totalGems + 4000;
-      const updatedUnlocked = unlockedShipsIds.includes('eclair-diamant')
-        ? unlockedShipsIds
-        : [...unlockedShipsIds, 'eclair-diamant'];
-      const updatedPromoCodes = [...usedPromoCodes, cleanCode];
-
-      setTotalGems(newGemsVal);
-      setUnlockedShipsIds(updatedUnlocked);
-      setUsedPromoCodes(updatedPromoCodes);
+    if (cleanCode === 'dapp12b') {
+      setTotalGems(prev => prev + 4000);
+      setUnlockedShipsIds(prev => prev.includes('eclair-diamant') ? prev : [...prev, 'eclair-diamant']);
       playSound('powerup');
       return { 
         success: true, 
@@ -374,12 +357,8 @@ export default function App() {
       };
     } 
     
-    if (cleanCode === 'Moneyejj@dj2024in') {
-      const newGemsVal = totalGems + 1500;
-      const updatedPromoCodes = [...usedPromoCodes, cleanCode];
-
-      setTotalGems(newGemsVal);
-      setUsedPromoCodes(updatedPromoCodes);
+    if (cleanCode === 'money@dj24') {
+      setTotalGems(prev => prev + 1500);
       playSound('powerup');
       return { 
         success: true, 
