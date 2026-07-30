@@ -81,12 +81,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const handleInstallClick = async () => {
     if (!deferredPrompt) {
+      alert("L'installation PWA n'est pas disponible pour le moment (ou déjà installée).");
       return;
     }
-    playSound('collect');
     
     try {
-      await deferredPrompt.prompt();
+      deferredPrompt.prompt();
+      playSound('collect');
       const { outcome } = await deferredPrompt.userChoice;
       if (outcome === 'accepted') {
         setIsInstalled(true);
@@ -95,6 +96,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       setDeferredPrompt(null);
     } catch (err) {
       console.error('Erreur lors de l\'installation:', err);
+      alert("Impossible de lancer l'installation. Vérifiez les paramètres de votre navigateur.");
     }
   };
 

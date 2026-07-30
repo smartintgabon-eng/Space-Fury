@@ -49,7 +49,8 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
   // Initialize WebSocket connection when entering Multiplayer
   useEffect(() => {
-    const wsUrl = window.location.origin.replace(/^http/, 'ws') + '/multiplayer';
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}/multiplayer`;
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
