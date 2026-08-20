@@ -86,7 +86,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     }
     
     try {
-      deferredPrompt.prompt();
+      await deferredPrompt.prompt();
       playSound('collect');
       const { outcome } = await deferredPrompt.userChoice;
       if (outcome === 'accepted') {

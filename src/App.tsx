@@ -337,14 +337,9 @@ export default function App() {
   const handleApplyPromoCode = (code: string) => {
     const cleanCode = code.trim().toLowerCase();
 
-    if (usedPromoCodes.includes(cleanCode)) {
-      return { success: false, message: 'Code promo déjà utilisé.' };
-    }
-
     if (cleanCode === 'jspace14v') {
       setTotalGems(prev => prev + 4000);
       setUnlockedShipsIds(prev => prev.includes('phoenix-vert') ? prev : [...prev, 'phoenix-vert']);
-      setUsedPromoCodes(prev => [...prev, cleanCode]);
       playSound('powerup');
       return { 
         success: true, 
@@ -355,7 +350,6 @@ export default function App() {
     if (cleanCode === 'dapp12b') {
       setTotalGems(prev => prev + 4000);
       setUnlockedShipsIds(prev => prev.includes('eclair-diamant') ? prev : [...prev, 'eclair-diamant']);
-      setUsedPromoCodes(prev => [...prev, cleanCode]);
       playSound('powerup');
       return { 
         success: true, 
@@ -365,7 +359,6 @@ export default function App() {
     
     if (cleanCode === 'money@dj24') {
       setTotalGems(prev => prev + 1500);
-      setUsedPromoCodes(prev => [...prev, cleanCode]);
       playSound('powerup');
       return { 
         success: true, 
