@@ -46,6 +46,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   const [discoveredLanRooms, setDiscoveredLanRooms] = useState<{ code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const hasStartedRef = useRef(false);
 
   // Initialize WebSocket connection when entering Multiplayer
   useEffect(() => {
@@ -120,6 +121,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
             // Transition directly to the multiplayer canvas!
             // Hand over the WebSocket instance to the multiplayer gameplay component
             if (wsRef.current) {
+              hasStartedRef.current = true;
               // Remove current listener to avoid conflict with gameplay listeners
               wsRef.current.onmessage = null;
               onStartMultiplayerGame(data.mode, roomCode || '', roomPlayers.find(p => p.username === username)?.isHost || false, roomPlayers, wsRef.current);
@@ -149,7 +151,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
     return () => {
       // Clean up connection on unmount if we didn't start the game
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && activePane !== 'lobby') {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !hasStartedRef.current) {
         wsRef.current.close();
       }
     };
@@ -435,17 +437,20 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
               {/* Box 3: Wi-Fi / Hotspot Auto Matchmaker */}
               <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-cyan-950/15 border border-cyan-500/30 p-4 rounded-2xl text-left space-y-3 relative overflow-hidden">
                 <div className="absolute top-2.5 right-2.5 flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-[7px] font-orbitron font-black tracking-widest animate-pulse">
-                  📶 LOCAL LAN
+                  📶 HORS-LIGNE
                 </div>
                 
                 <span className="text-[10px] text-cyan-400 font-black uppercase tracking-widest block flex items-center gap-1.5">
                   <Wifi className="w-3.5 h-3.5 text-cyan-400" />
-                  3. Connexion Réseau Local & Hotspot Mobile (Auto)
+                  3. Jouer hors-ligne (Côte à côte)
                 </span>
                 
-                <p className="text-[10px] text-slate-400 leading-relaxed">
-                  Pas besoin de saisir de code ! Si vos amis partagent le même réseau Wi-Fi ou votre Point d'accès (Hotspot données), cliquez ci-dessous pour être jumelé automatiquement.
-                </p>
+                <div className="text-[10px] text-slate-400 leading-relaxed space-y-1.5 bg-slate-950/40 p-2 rounded-lg border border-slate-800">
+                  <p className="font-semibold text-cyan-500 mb-1">Pas d'Internet ? Utilisez la connexion directe :</p>
+                  <p>1. <strong className="text-white">Activez votre Hotspot</strong> (Point d'accès mobile).</p>
+                  <p>2. Demandez à votre ami de <strong className="text-white">s'y connecter en Wi-Fi</strong>.</p>
+                  <p>3. Lancez la partie ou scannez le QR Code (Auto-détection) !</p>
+                </div>
 
                 {/* Discovered Lan Rooms Area */}
                 {discoveredLanRooms.length > 0 ? (

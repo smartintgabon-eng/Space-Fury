@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User, LogIn, LogOut, RefreshCw, X, Check, Award, Sparkles, Gem } from 'lucide-react';
 import { playSound } from '../utils/audio';
@@ -36,6 +36,15 @@ export const AccountManager: React.FC<AccountManagerProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [promoFeedback, setPromoFeedback] = useState<{ success: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    if (promoFeedback) {
+      const timer = setTimeout(() => {
+        setPromoFeedback(null);
+      }, 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [promoFeedback]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

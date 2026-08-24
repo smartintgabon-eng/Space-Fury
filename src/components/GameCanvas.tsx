@@ -667,9 +667,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const onMouseMove = (e: MouseEvent) => {
-      if (isPointerActive.current) {
-        handlePointerMove(e.clientX, e.clientY);
-      }
+      handlePointerMove(e.clientX, e.clientY);
     };
 
     const onMouseUp = () => {

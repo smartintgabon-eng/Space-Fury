@@ -58,6 +58,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       setIsInstalled(true);
     }
 
+    // Force check for updates when returning to Main Menu
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then(reg => {
+        if (reg) {
+          reg.update();
+        }
+      });
+    }
+
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e);
@@ -566,7 +575,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </p>
 
         {/* PWA Install Button */}
-        {(!isInstalled && deferredPrompt) && (
+        {deferredPrompt && (
           <div className="w-full max-w-xs mx-auto mt-2 mb-1 px-1">
             <motion.button
               whileHover={{ scale: 1.02 }}
