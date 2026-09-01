@@ -46,7 +46,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onOpenMultiplayer,
 }) => {
   const [menuTab, setMenuTab] = useState<'decoller' | 'hangar' | 'atelier'>('decoller');
-  const activeShip = ships[selectedShipIndex] || ships[0];
+  const [previewShipIndex, setPreviewShipIndex] = useState<number>(selectedShipIndex);
+
+  useEffect(() => {
+    setPreviewShipIndex(selectedShipIndex);
+  }, [selectedShipIndex]);
+
+  const activeShip = menuTab === 'hangar' ? (ships[previewShipIndex] || ships[0]) : (ships[selectedShipIndex] || ships[0]);
 
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstallable, setIsInstallable] = useState(false);
@@ -391,10 +397,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <SkinsSelector
               ships={ships}
               selectedShipIndex={selectedShipIndex}
+              previewShipIndex={previewShipIndex}
               unlockedShipsIds={unlockedShipsIds}
               totalGems={totalGems}
-              onSelectShip={onSelectShip}
-              onBuyShip={onBuyShip}
+              onPreviewShip={(index) => {
+                setPreviewShipIndex(index);
+                if (unlockedShipsIds.includes(ships[index].id)) {
+                  onSelectShip(index);
+                }
+              }}
             />
 
             {/* Ship Details Details Card */}
@@ -402,9 +413,29 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               className="mt-3 bg-slate-900 border p-3 rounded-2xl text-left shadow-lg"
               style={{ borderColor: `${activeShip.color}40` }}
             >
-              <div className="flex items-center gap-1 text-cyan-400 font-orbitron font-black text-xs uppercase mb-1">
-                <Sparkle className="w-3.5 h-3.5" style={{ color: activeShip.color }} />
-                TALENT ACTIF SUR-CADENCÉ :
+              <div className="flex justify-between items-start mb-1">
+                <div className="flex items-center gap-1 text-cyan-400 font-orbitron font-black text-xs uppercase">
+                  <Sparkle className="w-3.5 h-3.5" style={{ color: activeShip.color }} />
+                  TALENT ACTIF :
+                </div>
+                {!unlockedShipsIds.includes(activeShip.id) && (
+                  <button
+                    onClick={() => {
+                      if (totalGems >= activeShip.cost) {
+                        onBuyShip(activeShip.id, activeShip.cost);
+                        onSelectShip(previewShipIndex);
+                      }
+                    }}
+                    disabled={totalGems < activeShip.cost}
+                    className={`font-orbitron font-black text-xs px-3 py-1.5 rounded-lg shadow-md transition-colors ${
+                      totalGems >= activeShip.cost 
+                        ? 'bg-blue-500 hover:bg-lime-500 active:bg-lime-500 text-white cursor-pointer' 
+                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    ACHETER
+                  </button>
+                )}
               </div>
               <p className="text-[10.5px] text-slate-300 font-semibold leading-relaxed">
                 {getTalentFullDesc(activeShip)}
