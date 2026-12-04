@@ -246,11 +246,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       case 'neon-cyan': return 10000;
       case 'neon-pink': return 12000;
       case 'neon-gold': return 14000;
+      case 'pinkie-jet': return 15000;
       case 'phoenix-vert': return 15000;
       case 'eclair-diamant': return 15000;
       case 'orion-jet': return 17000;
       case 'faucon-4': return 18000;
       case 'split-fire': return 20000;
+      case 'fire-light': return 20000;
       default: return 15000;
     }
   };
@@ -495,13 +497,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         );
         break;
       }
-      case 'phoenix-vert': {
-        // Phoenix Vert: Tir triple en 3 rangées parallèles
-        // 3 separate parallel rows of lime-green plasma
+      case 'pinkie-jet': {
+        // Pinkie Jet: 3 rafales rose magenta continues
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 20, y: py - 18, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg },
-          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -16, color: '#84cc16', radius: 8, damage: superDmg * 1.1 },
-          { id: Math.random().toString(), x: px + 20, y: py - 18, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg }
+          { id: Math.random().toString(), x: px - 18, y: py - 18, vx: 0, vy: -17, color: '#ec4899', radius: 7, damage: superDmg },
+          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -18, color: '#f472b6', radius: 8, damage: superDmg * 1.1 },
+          { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0, vy: -17, color: '#ec4899', radius: 7, damage: superDmg }
+        );
+        break;
+      }
+      case 'phoenix-vert': {
+        // Phoenix Vert: Tir quadruple en 4 rangées parallèles
+        // 4 separate parallel rows of lime-green plasma
+        lasers.current.push(
+          { id: Math.random().toString(), x: px - 26, y: py - 15, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg },
+          { id: Math.random().toString(), x: px - 9, y: py - 20, vx: 0, vy: -16, color: '#a3e635', radius: 8, damage: superDmg * 1.1 },
+          { id: Math.random().toString(), x: px + 9, y: py - 20, vx: 0, vy: -16, color: '#a3e635', radius: 8, damage: superDmg * 1.1 },
+          { id: Math.random().toString(), x: px + 26, y: py - 15, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg }
         );
         break;
       }
@@ -544,6 +556,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           { id: Math.random().toString(), x: px - 18, y: py - 18, vx: 0, vy: -22, color: '#f97316', radius: 8, damage: superDmg * 1.3 },
           { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -22, color: '#3b82f6', radius: 9, damage: superDmg * 1.4 },
           { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0, vy: -22, color: '#f97316', radius: 8, damage: superDmg * 1.3 }
+        );
+        break;
+      }
+      case 'fire-light': {
+        // Fire Light: 4 rafales feu rouge vif
+        lasers.current.push(
+          { id: Math.random().toString(), x: px - 26, y: py - 15, vx: 0, vy: -22, color: '#ff1e1e', radius: 8, damage: superDmg * 1.35 },
+          { id: Math.random().toString(), x: px - 9, y: py - 20, vx: 0, vy: -23, color: '#ef4444', radius: 9, damage: superDmg * 1.45 },
+          { id: Math.random().toString(), x: px + 9, y: py - 20, vx: 0, vy: -23, color: '#ef4444', radius: 9, damage: superDmg * 1.45 },
+          { id: Math.random().toString(), x: px + 26, y: py - 15, vx: 0, vy: -22, color: '#ff1e1e', radius: 8, damage: superDmg * 1.35 }
         );
         break;
       }

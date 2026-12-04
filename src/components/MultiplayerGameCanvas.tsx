@@ -109,11 +109,13 @@ const SHIP_COLORS: Record<string, { color: string; glow: string }> = {
   'neon-cyan': { color: '#06b6d4', glow: '#22d3ee' },
   'neon-pink': { color: '#ec4899', glow: '#f472b6' },
   'neon-gold': { color: '#f59e0b', glow: '#fbbf24' },
+  'pinkie-jet': { color: '#d946ef', glow: '#f472b6' },
   'phoenix-vert': { color: '#84cc16', glow: '#eab308' },
   'eclair-diamant': { color: '#0ea5e9', glow: '#bae6fd' },
   'orion-jet': { color: '#f97316', glow: '#ef4444' },
   'faucon-4': { color: '#ffffff', glow: '#ef4444' },
-  'split-fire': { color: '#f97316', glow: '#3b82f6' }
+  'split-fire': { color: '#f97316', glow: '#3b82f6' },
+  'fire-light': { color: '#ff1e1e', glow: '#f87171' }
 };
 
 export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({

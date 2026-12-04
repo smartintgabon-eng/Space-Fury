@@ -20,11 +20,13 @@ const SHIPS: Ship[] = [
   { id: 'neon-cyan', name: 'Alpha Neon', color: '#06b6d4', glow: '#22d3ee', cost: 0, iconName: 'Rocket' },
   { id: 'neon-pink', name: 'Vortex Rose', color: '#ec4899', glow: '#f472b6', cost: 600, iconName: 'Flame' },
   { id: 'neon-gold', name: 'Phoenix Or', color: '#f59e0b', glow: '#fbbf24', cost: 950, iconName: 'Plane' },
+  { id: 'pinkie-jet', name: 'Pinkie Jet', color: '#d946ef', glow: '#f472b6', cost: 1500, iconName: 'Plane' },
   { id: 'phoenix-vert', name: 'Phoenix Vert', color: '#84cc16', glow: '#eab308', cost: 3080, iconName: 'Rocket' },
   { id: 'eclair-diamant', name: 'Éclair Diamant', color: '#0ea5e9', glow: '#bae6fd', cost: 3460, iconName: 'Zap' },
   { id: 'orion-jet', name: 'Orion Jet', color: '#f97316', glow: '#ef4444', cost: 5900, iconName: 'Plane' },
   { id: 'faucon-4', name: 'Faucon 4', color: '#ffffff', glow: '#ef4444', cost: 7600, iconName: 'Rocket' },
-  { id: 'split-fire', name: 'Split Fire', color: '#f97316', glow: '#3b82f6', cost: 9000, iconName: 'Flame' }
+  { id: 'split-fire', name: 'Split Fire', color: '#f97316', glow: '#3b82f6', cost: 9000, iconName: 'Flame' },
+  { id: 'fire-light', name: 'Fire Light', color: '#ff1e1e', glow: '#f87171', cost: 10000, iconName: 'Flame' }
 ];
 
 const DEFAULT_UPGRADES: UpgradesState = {
@@ -380,11 +382,13 @@ export default function App() {
     'neon-cyan': { type: 'FUSION MONO-LASER', action: 'Faisceau colossal continu' },
     'neon-pink': { type: 'DOUBLE FULGURANCE', action: 'Double-tir rose azimuté' },
     'neon-gold': { type: 'TRIPLE ONDE SACRÉE', action: 'Ondes de choc dorées' },
-    'phoenix-vert': { type: 'BURST PLASMA TRIPLE', action: 'Plasma vert haute énergie' },
+    'pinkie-jet': { type: 'RAFALE ROSE MAGENTA', action: '3 rafales continues rose magenta' },
+    'phoenix-vert': { type: 'BURST PLASMA QUADRUPLE', action: '4 rangées de plasma vert haute énergie' },
     'eclair-diamant': { type: 'ÉCLAIR PERFORANT', action: 'Lasers traversant obstacles' },
     'orion-jet': { type: 'TRIPLE INCENDIAIRE', action: 'Tir triple incendiaire' },
     'faucon-4': { type: 'QUADRUPLE LOURD', action: 'Projectiles blancs massifs' },
-    'split-fire': { type: 'TRIPLE SUR-CADENCÉ', action: 'Tir triple sur-cadencé' }
+    'split-fire': { type: 'TRIPLE SUR-CADENCÉ', action: 'Tir triple sur-cadencé' },
+    'fire-light': { type: 'QUADRUPLE FEU ROUGE', action: '4 rafales continues feu rouge vif' }
   }[activeShip.id] || { type: 'LASER UNIFIÉ', action: 'Surcharges de plasma standard' };
 
   return (
