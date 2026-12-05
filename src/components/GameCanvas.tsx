@@ -104,7 +104,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const gameTimer = useRef(0);
   const lastSpawnTime = useRef(0);
   const lastGemSpawnTime = useRef(0);
-  const lastPowerupSpawnTime = useRef(0);
+  const powerupSpawnCountdowns = useRef<Record<keyof UpgradesState, number>>({
+    shield: 15000,
+    magnet: 20000,
+    slowmo: 25000,
+    repair: 30000,
+    shoot: 18000,
+  });
   const nextMegaraidScore = useRef(10000);
   const lastMegaRaidTime = useRef(0);
   const nextRandomMegaRaidTime = useRef(45000 + Math.random() * 45000);
@@ -154,7 +160,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       gameTimer.current = 0;
       lastSpawnTime.current = 0;
       lastGemSpawnTime.current = 0;
-      lastPowerupSpawnTime.current = 0;
+      upgradesRef.current = upgrades;
+      const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot'];
+      powerupTypes.forEach((t, idx) => {
+        const lvl = upgrades?.[t]?.spawn || 1;
+        if (lvl >= 5) {
+          powerupSpawnCountdowns.current[t] = 1500 + Math.random() * 2500 + idx * 300;
+        } else if (lvl === 4) {
+          powerupSpawnCountdowns.current[t] = 3000 + Math.random() * 4000 + idx * 400;
+        } else if (lvl === 3) {
+          powerupSpawnCountdowns.current[t] = 4500 + Math.random() * 7500 + idx * 600;
+        } else if (lvl === 2) {
+          powerupSpawnCountdowns.current[t] = 6000 + Math.random() * 14000 + idx * 800;
+        } else {
+          powerupSpawnCountdowns.current[t] = 8000 + Math.random() * 24000 + idx * 1000;
+        }
+      });
       lastShootTime.current = 0;
       lastEnemyFleetTime.current = 0;
       
@@ -238,6 +259,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const getShootDamage = () => {
     const lvl = upgradesRef.current.shoot?.power || 1;
     return 25 + (lvl - 1) * 6; // Laser firepower increases from 25 to 49
+  };
+
+  // Independent spawn interval in ms per power-up based on its Atelier "Apparition" level (1..5)
+  const getNextPowerupInterval = (type: keyof UpgradesState): number => {
+    const lvl = upgradesRef.current?.[type]?.spawn || 1;
+    switch (lvl) {
+      case 1: return 32000 + Math.random() * 8000; // 32s - 40s
+      case 2: return 20000 + Math.random() * 6000; // 20s - 26s
+      case 3: return 12000 + Math.random() * 4000; // 12s - 16s
+      case 4: return 6500 + Math.random() * 2500;  // 6.5s - 9s
+      case 5: return 3000 + Math.random() * 2000;  // 3s - 5s (sustained!)
+      default: return 32000 + Math.random() * 8000;
+    }
   };
 
   // Cooldown time in milliseconds for each ship
@@ -482,8 +516,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Fulgurance Rose: double-tir hyper rapide
         // 2 parallel lines of lightning bolts
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 11, y: py - 18, vx: 0, vy: -18, color: '#f472b6', radius: 6, damage: superDmg },
-          { id: Math.random().toString(), x: px + 11, y: py - 18, vx: 0, vy: -18, color: '#f472b6', radius: 6, damage: superDmg }
+          { id: Math.random().toString(), x: px - 11, y: py - 18, vx: 0, vy: -18, color: '#fbcfe8', radius: 6, damage: superDmg },
+          { id: Math.random().toString(), x: px + 11, y: py - 18, vx: 0, vy: -18, color: '#fbcfe8', radius: 6, damage: superDmg }
         );
         break;
       }
@@ -943,7 +977,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         const gemInterval = 1500;
-        const rewardSpawnInterval = Math.max(9000, 16000 - (gameSec * 45));
 
         // A. SPAWN OBSTACLE HAZARDS (ASTEROIDS, COMETS, SPACE DEBRIS)
         if (timestamp - lastSpawnTime.current > obstacleSpawnInterval) {
@@ -1040,40 +1073,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           });
         }
 
-        // C. SPAWN POWERUPS AT GIVEN FREQUENCIES (Using weighted spawn based on shop level!)
-        if (timestamp - lastPowerupSpawnTime.current > rewardSpawnInterval) {
-          lastPowerupSpawnTime.current = timestamp;
+        // C. SPAWN POWERUPS WITH INDEPENDENT PER-TYPE TIMERS (Allows simultaneous drops & direct upgrade impact!)
+        const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot'];
+        const pColors: Record<keyof UpgradesState, string> = {
+          shield: '#22d3ee',
+          magnet: '#f59e0b',
+          slowmo: '#a855f7',
+          repair: '#10b981', // green lime health cross
+          shoot: '#ef4444'   // bright fire trigger laser red
+        };
 
-          const basePowerupsList: ('shield' | 'magnet' | 'slowmo' | 'repair' | 'shoot')[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot'];
-          const weightedBonusList: ('shield' | 'magnet' | 'slowmo' | 'repair' | 'shoot')[] = [];
-          
-          basePowerupsList.forEach((t) => {
-            const lvl = upgradesRef.current[t]?.spawn || 1;
-            const weight = 1 + (lvl - 1) * 2; // lvl 1: 1 tick, lvl 5: 9 ticks!
-            for (let w = 0; w < weight; w++) {
-              weightedBonusList.push(t);
-            }
-          });
+        powerupTypes.forEach((pType) => {
+          powerupSpawnCountdowns.current[pType] -= deltaTime;
+          if (powerupSpawnCountdowns.current[pType] <= 0) {
+            powerupSpawnCountdowns.current[pType] = getNextPowerupInterval(pType);
 
-          const pickedType = weightedBonusList[Math.floor(Math.random() * weightedBonusList.length)] || 'shield';
-          const pColors = {
-            shield: '#22d3ee',
-            magnet: '#f59e0b',
-            slowmo: '#a855f7',
-            repair: '#10b981', // green lime health cross
-            shoot: '#ef4444'   // bright fire trigger laser red
-          };
-
-          powerups.current.push({
-            id: Math.random().toString(),
-            x: Math.random() * (canvas.width - 40) + 20,
-            y: -30,
-            radius: 18,
-            speed: Math.random() * 0.8 + 1.6,
-            type: pickedType,
-            color: pColors[pickedType]
-          });
-        }
+            powerups.current.push({
+              id: Math.random().toString(),
+              x: Math.random() * (canvas.width - 40) + 20,
+              y: -30,
+              radius: 18,
+              speed: Math.random() * 0.8 + 1.6,
+              type: pType,
+              color: pColors[pType]
+            });
+          }
+        });
 
         // D. FIRE AUTO-TARGET LASERS IF SHOOT POWER-UP RUNNING
         if (powerupShoot.current > 0) {

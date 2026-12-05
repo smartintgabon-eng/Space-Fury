@@ -173,7 +173,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       case 'neon-cyan': return "Surcharge continue de mono-lasers cyan ultra épais et de force colossale (dure 20s, recharge 10s).";
       case 'neon-pink': return "Double-tir continu rose azimuté rapide et ultra-destructeur (dure 20s, recharge 12s).";
       case 'neon-gold': return "Sacré Tir : 3 rangées continues d'ondes de choc dorées dévastatrices (dure 20s, recharge 14s).";
-      case 'pinkie-jet': return "Pinkie Jet : 3 rafales continues rose magenta à haute énergie (dure 20s, recharge 15s).";
+      case 'pinkie-jet': return "Pinkie Jet : 3 rafales continues roses à haute énergie (dure 20s, recharge 15s).";
       case 'phoenix-vert': return "Phoenix Vert : 4 rangées continues de projectiles plasma haute température (dure 20s, recharge 15s).";
       case 'eclair-diamant': return "Tir quadruple : 4 rangées continues d'éclairs azurs transperçant les obstacles (dure 20s, recharge 15s).";
       case 'orion-jet': return "Orion Jet : Tir triple incendiaire à cadence ultra-rapide destructrice (dure 20s, recharge 17s).";

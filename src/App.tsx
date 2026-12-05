@@ -18,9 +18,9 @@ import { MultiplayerGameCanvas } from './components/MultiplayerGameCanvas';
 // Distinctive SpaceFury futuristic spaceship registry
 const SHIPS: Ship[] = [
   { id: 'neon-cyan', name: 'Alpha Neon', color: '#06b6d4', glow: '#22d3ee', cost: 0, iconName: 'Rocket' },
-  { id: 'neon-pink', name: 'Vortex Rose', color: '#ec4899', glow: '#f472b6', cost: 600, iconName: 'Flame' },
+  { id: 'neon-pink', name: 'Vortex Rose', color: '#f9a8d4', glow: '#fce7f3', cost: 600, iconName: 'Flame' },
   { id: 'neon-gold', name: 'Phoenix Or', color: '#f59e0b', glow: '#fbbf24', cost: 950, iconName: 'Plane' },
-  { id: 'pinkie-jet', name: 'Pinkie Jet', color: '#d946ef', glow: '#f472b6', cost: 1500, iconName: 'Plane' },
+  { id: 'pinkie-jet', name: 'Pinkie Jet', color: '#ec4899', glow: '#f472b6', cost: 1500, iconName: 'Plane' },
   { id: 'phoenix-vert', name: 'Phoenix Vert', color: '#84cc16', glow: '#eab308', cost: 3080, iconName: 'Rocket' },
   { id: 'eclair-diamant', name: 'Éclair Diamant', color: '#0ea5e9', glow: '#bae6fd', cost: 3460, iconName: 'Zap' },
   { id: 'orion-jet', name: 'Orion Jet', color: '#f97316', glow: '#ef4444', cost: 5900, iconName: 'Plane' },
@@ -382,7 +382,7 @@ export default function App() {
     'neon-cyan': { type: 'FUSION MONO-LASER', action: 'Faisceau colossal continu' },
     'neon-pink': { type: 'DOUBLE FULGURANCE', action: 'Double-tir rose azimuté' },
     'neon-gold': { type: 'TRIPLE ONDE SACRÉE', action: 'Ondes de choc dorées' },
-    'pinkie-jet': { type: 'RAFALE ROSE MAGENTA', action: '3 rafales continues rose magenta' },
+    'pinkie-jet': { type: 'RAFALE ROSE', action: '3 rafales continues roses' },
     'phoenix-vert': { type: 'BURST PLASMA QUADRUPLE', action: '4 rangées de plasma vert haute énergie' },
     'eclair-diamant': { type: 'ÉCLAIR PERFORANT', action: 'Lasers traversant obstacles' },
     'orion-jet': { type: 'TRIPLE INCENDIAIRE', action: 'Tir triple incendiaire' },

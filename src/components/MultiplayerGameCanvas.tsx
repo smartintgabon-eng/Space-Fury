@@ -107,9 +107,9 @@ interface MultiplayerGameCanvasProps {
 
 const SHIP_COLORS: Record<string, { color: string; glow: string }> = {
   'neon-cyan': { color: '#06b6d4', glow: '#22d3ee' },
-  'neon-pink': { color: '#ec4899', glow: '#f472b6' },
+  'neon-pink': { color: '#f9a8d4', glow: '#fce7f3' },
   'neon-gold': { color: '#f59e0b', glow: '#fbbf24' },
-  'pinkie-jet': { color: '#d946ef', glow: '#f472b6' },
+  'pinkie-jet': { color: '#ec4899', glow: '#f472b6' },
   'phoenix-vert': { color: '#84cc16', glow: '#eab308' },
   'eclair-diamant': { color: '#0ea5e9', glow: '#bae6fd' },
   'orion-jet': { color: '#f97316', glow: '#ef4444' },
