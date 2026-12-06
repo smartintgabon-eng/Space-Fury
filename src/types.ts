@@ -50,7 +50,7 @@ export interface Gem {
   color: string;
 }
 
-export type PowerUpType = 'shield' | 'magnet' | 'slowmo' | 'repair' | 'shoot';
+export type PowerUpType = 'shield' | 'magnet' | 'slowmo' | 'repair' | 'shoot' | 'bomb' | 'mine';
 
 export interface PowerUpUpgrade {
   duration: number; // Level 1..5
@@ -64,6 +64,8 @@ export interface UpgradesState {
   slowmo: PowerUpUpgrade;
   repair: PowerUpUpgrade; // Blindage+
   shoot: PowerUpUpgrade; // Tir laser
+  bomb: PowerUpUpgrade;  // Bombe frontale
+  mine: PowerUpUpgrade;  // Mines spatiales
 }
 
 export interface PowerUp {

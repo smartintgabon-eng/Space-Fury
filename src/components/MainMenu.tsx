@@ -7,7 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Rocket, Gem, Volume2, VolumeX, Sparkles, Trophy, Plus, Shield, Zap, Sparkle, Eye, RefreshCw, Users, Download } from 'lucide-react';
 import { SkinsSelector } from './SkinsSelector';
-import { Ship, UpgradesState } from '../types';
+import { Ship, UpgradesState, PowerUpType } from '../types';
 import { playSound } from '../utils/audio';
 
 interface MainMenuProps {
@@ -18,6 +18,11 @@ interface MainMenuProps {
   bestScore: number;
   soundEnabled: boolean;
   upgrades: UpgradesState;
+  unlockedPowerups: PowerUpType[];
+  nextPowerupUnlockCost: number;
+  onUnlockPowerup: (type: keyof UpgradesState) => void;
+  shipUpgrades: Record<string, number>;
+  onUpgradeShip: (shipId: string) => void;
   onUpgradePowerup: (type: keyof UpgradesState, stat: 'duration' | 'spawn' | 'power', cost: number) => void;
   onSelectShip: (index: number) => void;
   onBuyShip: (id: string, cost: number) => void;
@@ -36,6 +41,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   bestScore,
   soundEnabled,
   upgrades,
+  unlockedPowerups,
+  nextPowerupUnlockCost,
+  onUnlockPowerup,
+  shipUpgrades,
+  onUpgradeShip,
   onUpgradePowerup,
   onSelectShip,
   onBuyShip,
@@ -116,13 +126,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   };
 
   const getUpgradeCost = (currentLvl: number) => {
-    switch (currentLvl) {
-      case 1: return 15;
-      case 2: return 35;
-      case 3: return 75;
-      case 4: return 150;
-      default: return 99999;
-    }
+    if (currentLvl >= 5) return 99999;
+    return 30 + (currentLvl - 1) * 10; // Lv1->2: 30, Lv2->3: 40, Lv3->4: 50, Lv4->5: 60
   };
 
   const powerupMeta = [
@@ -133,6 +138,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       durationLabel: 'Durée',
       powerLabel: 'Résistance',
       hasDuration: true,
+      hasSpawn: true,
     },
     {
       id: 'magnet' as keyof UpgradesState,
@@ -141,6 +147,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       durationLabel: 'Durée',
       powerLabel: 'Portée',
       hasDuration: true,
+      hasSpawn: true,
     },
     {
       id: 'slowmo' as keyof UpgradesState,
@@ -149,6 +156,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       durationLabel: 'Durée',
       powerLabel: 'Efficacité',
       hasDuration: true,
+      hasSpawn: true,
     },
     {
       id: 'repair' as keyof UpgradesState,
@@ -157,6 +165,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       durationLabel: 'Chance',
       powerLabel: 'PV Soin',
       hasDuration: false,
+      hasSpawn: true,
     },
     {
       id: 'shoot' as keyof UpgradesState,
@@ -165,6 +174,25 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       durationLabel: 'Durée',
       powerLabel: 'Puissance',
       hasDuration: true,
+      hasSpawn: true,
+    },
+    {
+      id: 'bomb' as keyof UpgradesState,
+      name: 'Bombe 💣',
+      desc: 'Activation manuelle uniquement : repousse et détruit tout devant (clic vaisseau/badge, recharge 10s).',
+      durationLabel: 'Durée',
+      powerLabel: 'Puissance',
+      hasDuration: false,
+      hasSpawn: false,
+    },
+    {
+      id: 'mine' as keyof UpgradesState,
+      name: 'Mine Spatiale ✴️',
+      desc: 'Activation manuelle uniquement : disperse des mines explosives (4 +2/niv, recharge 15s).',
+      durationLabel: 'Durée',
+      powerLabel: 'Mines',
+      hasDuration: false,
+      hasSpawn: false,
     },
   ];
 
@@ -445,6 +473,77 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <div className="mt-2 text-[9px] text-slate-500 italic block border-t border-slate-850 pt-1.5 flex items-center gap-1">
                 🔋 Recharge en combat en récoltant l’énergie spatiale. Charge à 100% pour presser <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">ESPACE</span> ou <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">CLIC</span>.
               </div>
+
+              {/* Individual Ship Upgrades (Lv1: 2000 +5%, Lv2: 5000 +5%, Lv3: 10000 Talent Shield) */}
+              {unlockedShipsIds.includes(activeShip.id) && (() => {
+                const currentShipLvl = shipUpgrades?.[activeShip.id] || 0;
+                const nextShipCost = currentShipLvl === 0 ? 2000 : currentShipLvl === 1 ? 5000 : currentShipLvl === 2 ? 10000 : 0;
+                const nextPerkLabel = currentShipLvl === 0
+                  ? 'Lv1 : +5% Résistance'
+                  : currentShipLvl === 1
+                    ? 'Lv2 : +5% Résistance'
+                    : currentShipLvl === 2
+                      ? 'Lv3 : Bouclier Talent'
+                      : 'MAX';
+                const canAffordShipUpgrade = currentShipLvl < 3 && totalGems >= nextShipCost;
+
+                return (
+                  <div className="mt-2.5 pt-2.5 border-t border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-orbitron font-black text-amber-400 uppercase tracking-wider flex items-center gap-1">
+                        <Shield className="w-3 h-3 text-amber-400" />
+                        Amélioration Vaisseau (Lv {currentShipLvl}/3)
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3].map((step) => (
+                          <div
+                            key={step}
+                            className={`w-4 h-1.5 rounded-full transition-all ${
+                              step <= currentShipLvl
+                                ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]'
+                                : 'bg-slate-800'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1 text-[8.5px]">
+                      <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 1 ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
+                        Lv1: +5% Rés.
+                      </div>
+                      <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 2 ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
+                        Lv2: +5% Rés.
+                      </div>
+                      <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 3 ? 'bg-cyan-950/50 border-cyan-400/50 text-cyan-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
+                        Lv3: Bouclier
+                      </div>
+                    </div>
+
+                    {currentShipLvl < 3 ? (
+                      <button
+                        onClick={() => onUpgradeShip(activeShip.id)}
+                        disabled={!canAffordShipUpgrade}
+                        className={`w-full py-2 px-3 rounded-xl font-orbitron font-black text-[10px] flex items-center justify-between transition-all border ${
+                          canAffordShipUpgrade
+                            ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/20 hover:from-amber-500/35 hover:to-yellow-500/35 border-amber-400/50 text-amber-300 cursor-pointer'
+                            : 'bg-slate-950/70 border-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <span>{nextPerkLabel}</span>
+                        <span className="flex items-center gap-1 text-emerald-400">
+                          <Gem className="w-3 h-3" />
+                          {nextShipCost.toLocaleString()}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="w-full py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 font-orbitron font-black text-[9.5px] text-center uppercase tracking-widest">
+                        Vaisseau Amélioré au Maximum (+10% Rés. & Bouclier Talent)
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -461,18 +560,63 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </p>
             </div>
 
-            {powerupMeta.map((p) => {
-              const upgradeGroup = upgrades[p.id];
+            {powerupMeta.map((p, idx) => {
+              const upgradeGroup = upgrades?.[p.id] || { duration: 1, spawn: 1, power: 1 };
+              const isPowerupUnlocked = unlockedPowerups.includes(p.id);
+              const prevPowerups = powerupMeta.slice(0, idx);
+              const prevPowerup = idx > 0 ? powerupMeta[idx - 1] : null;
+              const isNextToUnlock = !isPowerupUnlocked && prevPowerups.every((prev) => unlockedPowerups.includes(prev.id));
+              const canUnlock = isNextToUnlock && totalGems >= nextPowerupUnlockCost;
+              const statColumnsCount = (p.hasDuration ? 1 : 0) + (p.hasSpawn ? 1 : 0) + 1;
+
               return (
-                <div key={p.id} className="bg-slate-900 border border-slate-850 p-3 rounded-2xl space-y-2.5">
+                <div key={p.id} className={`bg-slate-900 border p-3 rounded-2xl space-y-2.5 ${isPowerupUnlocked ? 'border-slate-850' : 'border-slate-800/70 opacity-95'}`}>
                   <div className="flex justify-between items-start border-b border-slate-800/80 pb-1.5">
                     <div className="flex flex-col">
-                      <span className="font-orbitron font-black text-xs text-white">{p.name}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-orbitron font-black text-xs text-white">{p.name}</span>
+                        {p.id === 'mine' && isPowerupUnlocked && (
+                          <span className="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                            {4 + ((upgradeGroup.power || 1) - 1) * 2} mines
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[9px] text-slate-400 font-semibold mt-0.5">{p.desc}</span>
                     </div>
                   </div>
                   
-                  <div className={`grid ${p.hasDuration ? 'grid-cols-3' : 'grid-cols-2'} gap-2 text-[9.5px]`}>
+                  {!isPowerupUnlocked ? (
+                    isNextToUnlock ? (
+                      <div className="flex items-center justify-between gap-2 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800">
+                        <span className="text-[9.5px] text-slate-400 font-semibold uppercase tracking-wider">
+                          🔒 Verrouillé
+                        </span>
+                        <button
+                          onClick={() => onUnlockPowerup(p.id)}
+                          disabled={!canUnlock}
+                          className={`px-3 py-1.5 rounded-lg font-orbitron font-black text-[10px] flex items-center gap-1 border transition-all ${
+                            canUnlock
+                              ? 'bg-emerald-600/25 hover:bg-emerald-600/80 text-emerald-300 hover:text-white border-emerald-500/40 cursor-pointer'
+                              : 'bg-slate-900 text-slate-500 border-slate-800 cursor-not-allowed'
+                          }`}
+                        >
+                          Débloquer
+                          <Gem className="w-3 h-3 text-emerald-400" />
+                          {nextPowerupUnlockCost.toLocaleString()}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 bg-slate-950/50 p-2.5 rounded-xl border border-slate-800/60">
+                        <span className="text-[9px] text-slate-500 font-semibold">
+                          🔒 Débloquer d’abord : {prevPowerup?.name}
+                        </span>
+                        <span className="text-[8.5px] font-orbitron font-bold text-slate-600 uppercase">
+                          VERROUILLÉ
+                        </span>
+                      </div>
+                    )
+                  ) : (
+                  <div className={`grid ${statColumnsCount === 3 ? 'grid-cols-3' : statColumnsCount === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-2 text-[9.5px]`}>
                     {/* STAT Duration upgraded */}
                     {p.hasDuration && (
                     <div className="flex flex-col space-y-1 bg-slate-950/60 p-2 rounded-xl border border-slate-850">
@@ -502,6 +646,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     )}
 
                     {/* STAT Spawn chance upgraded */}
+                    {p.hasSpawn && (
                     <div className="flex flex-col space-y-1 bg-slate-950/60 p-2 rounded-xl border border-slate-850">
                       <span className="text-slate-400 font-bold truncate">Apparition</span>
                       <div className="flex items-center space-x-0.5 my-1">
@@ -526,6 +671,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                         <span className="text-[8px] text-yellow-500 font-bold block mt-1 uppercase text-center bg-yellow-500/10 rounded py-0.5 border border-yellow-500/20">MAX</span>
                       )}
                     </div>
+                    )}
 
                     {/* STAT Power/Ampleur upgraded */}
                     <div className="flex flex-col space-y-1 bg-slate-950/60 p-2 rounded-xl border border-slate-850">
@@ -553,6 +699,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       )}
                     </div>
                   </div>
+                  )}
                 </div>
               );
             })}

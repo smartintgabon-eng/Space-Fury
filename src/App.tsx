@@ -10,7 +10,7 @@ import { MainMenu } from './components/MainMenu';
 import { GameOver } from './components/GameOver';
 import { GameCanvas } from './components/GameCanvas';
 import { setSoundEnabled, playSound } from './utils/audio';
-import { Ship, UpgradesState } from './types';
+import { Ship, UpgradesState, PowerUpType } from './types';
 import { AccountManager } from './components/AccountManager';
 import { MultiplayerMenu } from './components/MultiplayerMenu';
 import { MultiplayerGameCanvas } from './components/MultiplayerGameCanvas';
@@ -34,8 +34,13 @@ const DEFAULT_UPGRADES: UpgradesState = {
   magnet: { duration: 1, spawn: 1, power: 1 },
   slowmo: { duration: 1, spawn: 1, power: 1 },
   repair: { duration: 1, spawn: 1, power: 1 },
-  shoot: { duration: 1, spawn: 1, power: 1 }
+  shoot: { duration: 1, spawn: 1, power: 1 },
+  bomb: { duration: 1, spawn: 1, power: 1 },
+  mine: { duration: 1, spawn: 1, power: 1 }
 };
+
+const DEFAULT_UNLOCKED_POWERUPS: PowerUpType[] = ['shield'];
+const POWERUP_UNLOCK_ORDER: PowerUpType[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot', 'bomb', 'mine'];
 
 export default function App() {
   // Game state controllers
@@ -71,9 +76,31 @@ export default function App() {
   const [upgrades, setUpgrades] = useState<UpgradesState>(() => {
     try {
       const saved = localStorage.getItem('spacex_upgrades');
-      return saved ? JSON.parse(saved) : DEFAULT_UPGRADES;
+      return saved ? { ...DEFAULT_UPGRADES, ...JSON.parse(saved) } : DEFAULT_UPGRADES;
     } catch {
       return DEFAULT_UPGRADES;
+    }
+  });
+
+  const [unlockedPowerups, setUnlockedPowerups] = useState<PowerUpType[]>(() => {
+    try {
+      const saved = localStorage.getItem('spacefury_unlocked_powerups');
+      const parsed = saved ? JSON.parse(saved) : null;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.includes('shield') ? parsed : ['shield', ...parsed];
+      }
+      return DEFAULT_UNLOCKED_POWERUPS;
+    } catch {
+      return DEFAULT_UNLOCKED_POWERUPS;
+    }
+  });
+
+  const [shipUpgrades, setShipUpgrades] = useState<Record<string, number>>(() => {
+    try {
+      const saved = localStorage.getItem('spacefury_ship_upgrades');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
     }
   });
 
@@ -118,11 +145,16 @@ export default function App() {
         setBestScore(data.bestScore ?? 0);
         setUnlockedShipsIds(data.unlockedShips ?? ['neon-cyan']);
         setSelectedShipIndex(data.selectedShip ?? 0);
-        setUpgrades(data.upgrades ?? DEFAULT_UPGRADES);
+        setUpgrades({ ...DEFAULT_UPGRADES, ...(data.upgrades ?? {}) });
+        const accPowerups = Array.isArray(data.unlockedPowerups) && data.unlockedPowerups.length > 0
+          ? (data.unlockedPowerups.includes('shield') ? data.unlockedPowerups : ['shield', ...data.unlockedPowerups])
+          : DEFAULT_UNLOCKED_POWERUPS;
+        setUnlockedPowerups(accPowerups);
+        setShipUpgrades(data.shipUpgrades ?? {});
         setUsedPromoCodes(data.usedPromoCodes ?? []);
       } else {
         // First login: save current progression under this brand new account name!
-        saveUserProgress(name, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes);
+        saveUserProgress(name, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes, unlockedPowerups, shipUpgrades);
       }
     } catch (e) {
       console.error("Error loading account progress", e);
@@ -137,7 +169,9 @@ export default function App() {
     ships: string[],
     selected: number,
     upg: UpgradesState,
-    promoCodes: string[]
+    promoCodes: string[],
+    powerupsUnlocked: PowerUpType[],
+    shipUpgs: Record<string, number>
   ) => {
     localStorage.setItem('cosmic_total_gems', String(gems));
     localStorage.setItem('cosmic_best_score', String(score));
@@ -145,6 +179,8 @@ export default function App() {
     localStorage.setItem('cosmic_selected_ship', String(selected));
     localStorage.setItem('spacex_upgrades', JSON.stringify(upg));
     localStorage.setItem('spacefury_used_promo_codes', JSON.stringify(promoCodes));
+    localStorage.setItem('spacefury_unlocked_powerups', JSON.stringify(powerupsUnlocked));
+    localStorage.setItem('spacefury_ship_upgrades', JSON.stringify(shipUpgs));
 
     if (name) {
       const data = {
@@ -153,7 +189,9 @@ export default function App() {
         unlockedShips: ships,
         selectedShip: selected,
         upgrades: upg,
-        usedPromoCodes: promoCodes
+        usedPromoCodes: promoCodes,
+        unlockedPowerups: powerupsUnlocked,
+        shipUpgrades: shipUpgs
       };
       localStorage.setItem(`spacefury_account_${name}`, JSON.stringify(data));
     }
@@ -166,6 +204,8 @@ export default function App() {
     setUnlockedShipsIds(['neon-cyan']);
     setSelectedShipIndex(0);
     setUpgrades(DEFAULT_UPGRADES);
+    setUnlockedPowerups(DEFAULT_UNLOCKED_POWERUPS);
+    setShipUpgrades({});
     setUsedPromoCodes([]);
 
     localStorage.setItem('cosmic_total_gems', '0');
@@ -173,6 +213,8 @@ export default function App() {
     localStorage.setItem('cosmic_unlocked_ships', JSON.stringify(['neon-cyan']));
     localStorage.setItem('cosmic_selected_ship', '0');
     localStorage.setItem('spacex_upgrades', JSON.stringify(DEFAULT_UPGRADES));
+    localStorage.setItem('spacefury_unlocked_powerups', JSON.stringify(DEFAULT_UNLOCKED_POWERUPS));
+    localStorage.setItem('spacefury_ship_upgrades', JSON.stringify({}));
     localStorage.setItem('spacefury_used_promo_codes', JSON.stringify([]));
 
     if (username) {
@@ -182,6 +224,8 @@ export default function App() {
         unlockedShips: ['neon-cyan'],
         selectedShip: 0,
         upgrades: DEFAULT_UPGRADES,
+        unlockedPowerups: DEFAULT_UNLOCKED_POWERUPS,
+        shipUpgrades: {},
         usedPromoCodes: []
       };
       localStorage.setItem(`spacefury_account_${username}`, JSON.stringify(data));
@@ -191,13 +235,13 @@ export default function App() {
 
   // Auto-save progress effect whenever states change
   useEffect(() => {
-    saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes);
-  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes]);
+    saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes, unlockedPowerups, shipUpgrades);
+  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes, unlockedPowerups, shipUpgrades]);
 
   // Robust visibility or exit window save
   useEffect(() => {
     const handleAutoSave = () => {
-      saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes);
+      saveUserProgress(username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes, unlockedPowerups, shipUpgrades);
     };
     window.addEventListener('beforeunload', handleAutoSave);
     window.addEventListener('visibilitychange', handleAutoSave);
@@ -205,7 +249,7 @@ export default function App() {
       window.removeEventListener('beforeunload', handleAutoSave);
       window.removeEventListener('visibilitychange', handleAutoSave);
     };
-  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes]);
+  }, [username, totalGems, bestScore, unlockedShipsIds, selectedShipIndex, upgrades, usedPromoCodes, unlockedPowerups, shipUpgrades]);
 
   // Initialize account load if username exists
   useEffect(() => {
@@ -258,10 +302,52 @@ export default function App() {
     }
   };
 
+  // Next power-up unlock cost: starts at 500, +500 per unlocked power-up beyond Shield
+  const extraUnlockedPowerupsCount = unlockedPowerups.filter(p => p !== 'shield').length;
+  const nextPowerupUnlockCost = 500 + extraUnlockedPowerupsCount * 500;
+
+  // Handle Unlocking a Power-up in the Atelier (strictly sequential)
+  const handleUnlockPowerup = (type: keyof UpgradesState) => {
+    const idx = POWERUP_UNLOCK_ORDER.indexOf(type);
+    if (idx <= 0) return;
+    const prerequisitesMet = POWERUP_UNLOCK_ORDER.slice(0, idx).every(prev => unlockedPowerups.includes(prev));
+    if (!prerequisitesMet) return;
+
+    if (!unlockedPowerups.includes(type) && totalGems >= nextPowerupUnlockCost) {
+      const newGemsVal = totalGems - nextPowerupUnlockCost;
+      const updated = [...unlockedPowerups, type];
+      setTotalGems(newGemsVal);
+      setUnlockedPowerups(updated);
+      localStorage.setItem('cosmic_total_gems', String(newGemsVal));
+      localStorage.setItem('spacefury_unlocked_powerups', JSON.stringify(updated));
+      playSound('powerup');
+    }
+  };
+
+  // Handle Individual Ship Upgrade (Lv1: 2000, Lv2: 5000, Lv3: 10000)
+  const handleUpgradeShip = (shipId: string) => {
+    const currentLvl = shipUpgrades[shipId] || 0;
+    if (currentLvl >= 3 || !unlockedShipsIds.includes(shipId)) return;
+    const cost = currentLvl === 0 ? 2000 : currentLvl === 1 ? 5000 : 10000;
+    if (totalGems >= cost) {
+      const newGemsVal = totalGems - cost;
+      const updatedShipUpgrades = {
+        ...shipUpgrades,
+        [shipId]: currentLvl + 1
+      };
+      setTotalGems(newGemsVal);
+      setShipUpgrades(updatedShipUpgrades);
+      localStorage.setItem('cosmic_total_gems', String(newGemsVal));
+      localStorage.setItem('spacefury_ship_upgrades', JSON.stringify(updatedShipUpgrades));
+      playSound('powerup');
+    }
+  };
+
   // Handle Buying Power-up Upgrades in the Atelier
   const handleUpgradePowerup = (type: keyof UpgradesState, stat: 'duration' | 'spawn' | 'power', cost: number) => {
+    if (!unlockedPowerups.includes(type)) return;
     if (totalGems >= cost) {
-      const currentVal = upgrades[type][stat];
+      const currentVal = upgrades[type]?.[stat] || 1;
       if (currentVal < 5) {
         const newGemsVal = totalGems - cost;
         const updatedUpgrades = {
@@ -549,6 +635,8 @@ export default function App() {
             isPlaying={gameState === 'playing' && !isPaused}
             activeShip={activeShip}
             upgrades={upgrades}
+            unlockedPowerups={unlockedPowerups}
+            shipUpgradeLevel={shipUpgrades[activeShip.id] || 0}
             onGameOver={handleGameOver}
             onUpdateStats={handleUpdateStats}
             onPowerUpStatus={handlePowerUpStatus}
@@ -801,6 +889,11 @@ export default function App() {
               bestScore={bestScore}
               soundEnabled={soundEnabled}
               upgrades={upgrades}
+              unlockedPowerups={unlockedPowerups}
+              nextPowerupUnlockCost={nextPowerupUnlockCost}
+              onUnlockPowerup={handleUnlockPowerup}
+              shipUpgrades={shipUpgrades}
+              onUpgradeShip={handleUpgradeShip}
               onUpgradePowerup={handleUpgradePowerup}
               onSelectShip={handleSelectShip}
               onBuyShip={handleBuyShip}

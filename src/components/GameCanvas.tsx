@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useRef } from 'react';
-import { Star, Hazard, Gem, PowerUp, Particle, Ship, UpgradesState } from '../types';
+import { Star, Hazard, Gem, PowerUp, Particle, Ship, UpgradesState, PowerUpType } from '../types';
 import { playSound } from '../utils/audio';
 
 // Dynamic projectile schemas
@@ -18,6 +18,27 @@ interface Laser {
   radius: number;
   damage: number;
   isLightning?: boolean;
+}
+
+interface SpaceMine {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  life: number;
+  color: string;
+  spin: number;
+}
+
+interface BombWave {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  alpha: number;
+  color: string;
 }
 
 interface Enemy {
@@ -54,6 +75,8 @@ interface GameCanvasProps {
   isPlaying: boolean;
   activeShip: Ship;
   upgrades: UpgradesState;
+  unlockedPowerups?: PowerUpType[];
+  shipUpgradeLevel?: number;
   onGameOver: (score: number, gems: number) => void;
   onUpdateStats: (score: number, gems: number, integrity: number) => void;
   onPowerUpStatus: (powerUp: string, duration: number) => void;
@@ -64,6 +87,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   isPlaying,
   activeShip,
   upgrades,
+  unlockedPowerups = ['shield'],
+  shipUpgradeLevel = 0,
   onGameOver,
   onUpdateStats,
   onPowerUpStatus,
@@ -75,6 +100,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const isPlayingRef = useRef(isPlaying);
   const activeShipRef = useRef(activeShip);
   const upgradesRef = useRef(upgrades);
+  const unlockedPowerupsRef = useRef<PowerUpType[]>(unlockedPowerups);
+  const shipUpgradeLevelRef = useRef<number>(shipUpgradeLevel);
   const onGameOverRef = useRef(onGameOver);
   const onUpdateStatsRef = useRef(onUpdateStats);
   const onPowerUpStatusRef = useRef(onPowerUpStatus);
@@ -110,6 +137,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     slowmo: 25000,
     repair: 30000,
     shoot: 18000,
+    bomb: 22000,
+    mine: 24000,
   });
   const nextMegaraidScore = useRef(10000);
   const lastMegaRaidTime = useRef(0);
@@ -120,6 +149,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const powerupMagnet = useRef(0);
   const powerupSlowMo = useRef(0);
   const powerupShoot = useRef(0);
+  const bombCooldown = useRef(0);
+  const mineCooldown = useRef(0);
+  const lastTouchTime = useRef(0);
+  const spaceMines = useRef<SpaceMine[]>([]);
+  const bombWaves = useRef<BombWave[]>([]);
   
   // Cooldown timers
   const lastShootTime = useRef(0);
@@ -148,6 +182,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       powerupMagnet.current = 0;
       powerupSlowMo.current = 0;
       powerupShoot.current = 0;
+      bombCooldown.current = 0;
+      mineCooldown.current = 0;
+      spaceMines.current = [];
+      bombWaves.current = [];
       
       hazards.current = [];
       gems.current = [];
@@ -161,7 +199,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       lastSpawnTime.current = 0;
       lastGemSpawnTime.current = 0;
       upgradesRef.current = upgrades;
-      const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot'];
+      unlockedPowerupsRef.current = unlockedPowerups;
+      shipUpgradeLevelRef.current = shipUpgradeLevel;
+      const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot', 'bomb', 'mine'];
       powerupTypes.forEach((t, idx) => {
         const lvl = upgrades?.[t]?.spawn || 1;
         if (lvl >= 5) {
@@ -201,6 +241,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     upgradesRef.current = upgrades;
   }, [upgrades]);
+
+  useEffect(() => {
+    unlockedPowerupsRef.current = unlockedPowerups;
+  }, [unlockedPowerups]);
+
+  useEffect(() => {
+    shipUpgradeLevelRef.current = shipUpgradeLevel;
+  }, [shipUpgradeLevel]);
 
   useEffect(() => {
     onGameOverRef.current = onGameOver;
@@ -646,6 +694,209 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     }
   };
 
+  // Trigger Bombe blast: manual-only, repels & eliminates enemies/asteroids/projectiles ahead (10s cooldown)
+  const executeBombBlast = (_source: 'manual' = 'manual') => {
+    if (!unlockedPowerupsRef.current.includes('bomb') || bombCooldown.current > 0) return;
+    bombCooldown.current = 10000;
+    playSound('shield_break');
+
+    const px = shipPos.current.x;
+    const py = shipPos.current.y;
+    const bombPowerLvl = upgradesRef.current?.bomb?.power || 1;
+    const bossBlastDamage = 140 + (bombPowerLvl - 1) * 70;
+
+    bombWaves.current.push({
+      x: px,
+      y: py,
+      radius: 18,
+      maxRadius: 480,
+      alpha: 1.0,
+      color: '#fb923c',
+    });
+
+    // Eliminate hazards in front / close range, and repel any remaining nearby hazards outward
+    hazards.current = hazards.current.filter((haz) => {
+      const dist = Math.hypot(haz.x - px, haz.y - py);
+      if (haz.y <= py + 18 || dist <= 130) {
+        score.current += Math.round(haz.radius * 20);
+        gems.current.push({
+          id: Math.random().toString(),
+          x: haz.x,
+          y: haz.y,
+          radius: 9,
+          speed: Math.random() * 1.5 + 2.0,
+          type: 'emerald',
+          color: '#10b981',
+          value: 1,
+        });
+        for (let p = 0; p < 10; p++) {
+          particles.current.push({
+            x: haz.x,
+            y: haz.y,
+            vx: Math.random() * 7 - 3.5,
+            vy: Math.random() * 7 - 3.5,
+            radius: Math.random() * 3.2 + 1,
+            color: '#fb923c',
+            alpha: 1.0,
+            decay: 0.04,
+          });
+        }
+        return false;
+      }
+      if (dist <= 260) {
+        const angle = Math.atan2(haz.y - py, haz.x - px);
+        haz.x += Math.cos(angle) * 70;
+        haz.y += Math.sin(angle) * 70;
+      }
+      return true;
+    });
+
+    // Eliminate normal enemies ahead and deal heavy damage + pushback to bosses ahead
+    enemies.current = enemies.current.filter((en) => {
+      const dist = Math.hypot(en.x - px, en.y - py);
+      if (en.y <= py + 18 || dist <= 140) {
+        if (!en.isBoss) {
+          score.current += 500;
+          for (let j = 0; j < 3; j++) {
+            gems.current.push({
+              id: Math.random().toString(),
+              x: en.x + (Math.random() * 30 - 15),
+              y: en.y + (Math.random() * 30 - 15),
+              radius: 9,
+              speed: Math.random() * 2.0 + 1.8,
+              type: 'emerald',
+              color: '#10b981',
+              value: 1,
+            });
+          }
+          for (let p = 0; p < 18; p++) {
+            particles.current.push({
+              x: en.x,
+              y: en.y,
+              vx: Math.random() * 10 - 5,
+              vy: Math.random() * 10 - 5,
+              radius: Math.random() * 3.8 + 1.2,
+              color: '#fb923c',
+              alpha: 1.0,
+              decay: 0.035,
+            });
+          }
+          return false;
+        } else {
+          en.hp -= bossBlastDamage;
+          en.y = Math.max(60, en.y - 25);
+          for (let p = 0; p < 20; p++) {
+            particles.current.push({
+              x: en.x + (Math.random() * 40 - 20),
+              y: en.y + (Math.random() * 20 - 10),
+              vx: Math.random() * 8 - 4,
+              vy: Math.random() * 8 - 4,
+              radius: Math.random() * 3.5 + 1.2,
+              color: '#fb923c',
+              alpha: 1.0,
+              decay: 0.035,
+            });
+          }
+          if (en.hp <= 0) {
+            const isMega = en.isMegaBoss;
+            score.current += isMega ? 15000 : 2500;
+            const gemsToSpawn = isMega ? 70 : 15;
+            for (let j = 0; j < gemsToSpawn; j++) {
+              gems.current.push({
+                id: Math.random().toString(),
+                x: en.x + (Math.random() * 60 - 30),
+                y: en.y + (Math.random() * 60 - 30),
+                radius: 9,
+                speed: Math.random() * 2.0 + 1.8,
+                type: 'emerald',
+                color: '#10b981',
+                value: 1,
+              });
+            }
+            bossActive.current = false;
+            return false;
+          }
+        }
+      }
+      return true;
+    });
+
+    // Clear enemy projectiles ahead or nearby
+    enemyLasers.current = enemyLasers.current.filter((bul) => {
+      const dist = Math.hypot(bul.x - px, bul.y - py);
+      if (bul.y <= py + 18 || dist <= 220) {
+        particles.current.push({
+          x: bul.x,
+          y: bul.y,
+          vx: Math.random() * 3 - 1.5,
+          vy: Math.random() * 3 - 1.5,
+          radius: 2,
+          color: '#fb923c',
+          alpha: 0.9,
+          decay: 0.08,
+        });
+        return false;
+      }
+      return true;
+    });
+
+    particles.current.push({
+      x: px,
+      y: py - 32,
+      vx: 0,
+      vy: -1.4,
+      radius: 0,
+      color: '#fb923c',
+      alpha: 1.4,
+      decay: 0.02,
+      text: 'BOMBE ! 💣',
+    });
+
+    onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+  };
+
+  // Trigger Mine spatiale launch: scatters 4 + (power-1)*2 mines, 15s manual recharge
+  const executeSpaceMines = () => {
+    if (!unlockedPowerupsRef.current.includes('mine') || mineCooldown.current > 0) return;
+    mineCooldown.current = 15000;
+    playSound('powerup');
+
+    const px = shipPos.current.x;
+    const py = shipPos.current.y;
+    const mineLvl = upgradesRef.current?.mine?.power || 1;
+    const count = 4 + (mineLvl - 1) * 2;
+
+    for (let i = 0; i < count; i++) {
+      const ratio = count === 1 ? 0.5 : i / (count - 1);
+      const baseAngle = -Math.PI * 0.88 + ratio * (Math.PI * 0.76);
+      const angle = baseAngle + (Math.random() * 0.24 - 0.12);
+      const speed = 4.2 + Math.random() * 3.0;
+      spaceMines.current.push({
+        id: `${Date.now()}_${i}_${Math.random()}`,
+        x: px + (Math.random() * 16 - 8),
+        y: py - 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        radius: 9,
+        life: 16000,
+        color: '#facc15',
+        spin: Math.random() * Math.PI * 2,
+      });
+    }
+
+    particles.current.push({
+      x: px,
+      y: py - 28,
+      vx: 0,
+      vy: -1.2,
+      radius: 0,
+      color: '#facc15',
+      alpha: 1.3,
+      decay: 0.02,
+      text: `MINES ×${count} ✴️`,
+    });
+  };
+
   // Setup client resize and layout boundaries
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -719,10 +970,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      handlePointerMove(e.clientX, e.clientY);
+      // Check click inside Mine spatiale button: Bottom Left (70, height - 85)
+      if (isPlayingRef.current && unlockedPowerupsRef.current.includes('mine')) {
+        const mineX = 70;
+        const mineY = canvas.height - 85;
+        const distToMine = Math.sqrt((relativeX - mineX) ** 2 + (relativeY - mineY) ** 2);
+        if (distToMine <= 52) {
+          if (mineCooldown.current <= 0) {
+            executeSpaceMines();
+          }
+          return;
+        }
+      }
+
+      // Check click on Bombe pill or on ship to trigger manual Bombe
+      if (isPlayingRef.current && unlockedPowerupsRef.current.includes('bomb') && bombCooldown.current <= 0) {
+        const bx = 76;
+        const by = unlockedPowerupsRef.current.includes('mine') ? canvas.height - 134 : canvas.height - 85;
+        const hitBombPill = Math.abs(relativeX - bx) <= 60 && Math.abs(relativeY - by) <= 18;
+        const distToShip = Math.sqrt(
+          (relativeX - shipPos.current.x) ** 2 + (relativeY - shipPos.current.y) ** 2
+        );
+        if (hitBombPill || distToShip <= 46) {
+          executeBombBlast('manual');
+        }
+      }
+      // Do NOT move the ship on click! Movement only occurs on cursor move or touch drag.
     };
 
     const onMouseMove = (e: MouseEvent) => {
+      // Ignore synthetic mousemove fired right after a touch tap on mobile
+      if (Date.now() - lastTouchTime.current < 500) return;
       handlePointerMove(e.clientX, e.clientY);
     };
 
@@ -731,6 +1009,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      lastTouchTime.current = Date.now();
       isPointerActive.current = true;
       if (e.touches.length > 0) {
         const touch = e.touches[0];
@@ -738,7 +1017,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const relativeX = touch.clientX - rect.left;
         const relativeY = touch.clientY - rect.top;
 
-        // Check if double tap or click on the Circular Trigger Button (Bottom Right)
+        // Check if tap on the Circular Trigger Button (Bottom Right)
         const btnX = canvas.width - 70;
         const btnY = canvas.height - 85;
         const btnRadius = 65;
@@ -751,17 +1030,44 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        handlePointerMove(touch.clientX, touch.clientY);
+        // Check tap inside Mine spatiale button: Bottom Left
+        if (isPlayingRef.current && unlockedPowerupsRef.current.includes('mine')) {
+          const mineX = 70;
+          const mineY = canvas.height - 85;
+          const distToMine = Math.sqrt((relativeX - mineX) ** 2 + (relativeY - mineY) ** 2);
+          if (distToMine <= 55) {
+            if (mineCooldown.current <= 0) {
+              executeSpaceMines();
+            }
+            return;
+          }
+        }
+
+        // Check tap on Bombe pill or on ship to trigger manual Bombe
+        if (isPlayingRef.current && unlockedPowerupsRef.current.includes('bomb') && bombCooldown.current <= 0) {
+          const bx = 76;
+          const by = unlockedPowerupsRef.current.includes('mine') ? canvas.height - 134 : canvas.height - 85;
+          const hitBombPill = Math.abs(relativeX - bx) <= 62 && Math.abs(relativeY - by) <= 20;
+          const distToShip = Math.sqrt(
+            (relativeX - shipPos.current.x) ** 2 + (relativeY - shipPos.current.y) ** 2
+          );
+          if (hitBombPill || distToShip <= 48) {
+            executeBombBlast('manual');
+          }
+        }
+        // Do NOT move the ship on initial tap! Movement only occurs while sliding finger (touchmove).
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      lastTouchTime.current = Date.now();
       if (isPointerActive.current && e.touches.length > 0) {
         handlePointerMove(e.touches[0].clientX, e.touches[0].clientY);
       }
     };
 
     const onTouchEnd = () => {
+      lastTouchTime.current = Date.now();
       isPointerActive.current = false;
     };
 
@@ -774,6 +1080,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (talentCharge.current >= 100) {
           executeSpecialTalent();
         }
+      }
+
+      if (e.key === 'b' || e.key === 'B') {
+        executeBombBlast('manual');
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        executeSpaceMines();
       }
       
       const step = 25;
@@ -903,6 +1216,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           onPowerUpStatusRef.current('shoot', 0);
         }
 
+        // Decay manual Bomb cooldown (10s) and manual Space Mine cooldown (15s)
+        if (bombCooldown.current > 0) {
+          bombCooldown.current = Math.max(0, bombCooldown.current - deltaTime);
+        }
+        if (mineCooldown.current > 0) {
+          mineCooldown.current = Math.max(0, mineCooldown.current - deltaTime);
+        }
+
         // Decay continuous special talent weapon and fire pattern
         if (activeTalentTimer.current > 0) {
           activeTalentTimer.current = Math.max(0, activeTalentTimer.current - deltaTime);
@@ -935,11 +1256,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           nextRandomMegaRaidTime.current = timestamp + cooldownAdd + Math.random() * cooldownAdd;
         }
 
-        // Charge specialty talent over time (only if NOT currently in active continuous firing mode)
+        // Charge specialty talent over time (unaffected by SlowMo)
         if (activeTalentTimer.current <= 0) {
           const cdTime = getTalentCooldown(activeShipRef.current.id);
-          const slomoCoeff = powerupSlowMo.current > 0 ? 0.7 : 1.0;
-          talentCharge.current = Math.min(100, talentCharge.current + (deltaTime / cdTime) * 100 * slomoCoeff);
+          talentCharge.current = Math.min(100, talentCharge.current + (deltaTime / cdTime) * 100);
         } else {
           talentCharge.current = 0;
         }
@@ -1073,17 +1393,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           });
         }
 
-        // C. SPAWN POWERUPS WITH INDEPENDENT PER-TYPE TIMERS (Allows simultaneous drops & direct upgrade impact!)
+        // C. SPAWN POWERUPS WITH INDEPENDENT PER-TYPE TIMERS (Only unlocked classic power-ups spawn; Bomb & Mine do not drop in space)
         const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot'];
         const pColors: Record<keyof UpgradesState, string> = {
           shield: '#22d3ee',
           magnet: '#f59e0b',
           slowmo: '#a855f7',
           repair: '#10b981', // green lime health cross
-          shoot: '#ef4444'   // bright fire trigger laser red
+          shoot: activeShipRef.current?.color || '#ef4444',
+          bomb: '#fb923c',
+          mine: '#facc15',
         };
 
         powerupTypes.forEach((pType) => {
+          if (!unlockedPowerupsRef.current.includes(pType)) return;
           powerupSpawnCountdowns.current[pType] -= deltaTime;
           if (powerupSpawnCountdowns.current[pType] <= 0) {
             powerupSpawnCountdowns.current[pType] = getNextPowerupInterval(pType);
@@ -1100,7 +1423,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         });
 
-        // D. FIRE AUTO-TARGET LASERS IF SHOOT POWER-UP RUNNING
+        // D. FIRE AUTO-TARGET LASERS IF SHOOT POWER-UP RUNNING (Always uses active ship color)
         if (powerupShoot.current > 0) {
           const sInterval = getShootInterval();
           if (timestamp - lastShootTime.current > sInterval) {
@@ -1111,27 +1434,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const py = shipPos.current.y;
             const shootWeaponLvl = upgradesRef.current.shoot?.power || 1;
             const activeLaserDmg = getShootDamage();
+            const shipLaserColor = activeShipRef.current?.color || '#ef4444';
 
             if (shootWeaponLvl < 3) {
               // Level 1-2 fires a fast dual straight parallel bullet
               lasers.current.push(
-                { id: Math.random().toString(), x: px - 6, y: py - 18, vx: 0, vy: -12, color: '#ef4444', radius: 4, damage: activeLaserDmg },
-                { id: Math.random().toString(), x: px + 6, y: py - 18, vx: 0, vy: -12, color: '#ef4444', radius: 4, damage: activeLaserDmg }
+                { id: Math.random().toString(), x: px - 6, y: py - 18, vx: 0, vy: -12, color: shipLaserColor, radius: 4, damage: activeLaserDmg },
+                { id: Math.random().toString(), x: px + 6, y: py - 18, vx: 0, vy: -12, color: shipLaserColor, radius: 4, damage: activeLaserDmg }
               );
             } else if (shootWeaponLvl < 5) {
               // Level 3-4 fires triple spread lasers
               lasers.current.push(
-                { id: Math.random().toString(), x: px - 8, y: py - 16, vx: -1.0, vy: -12, color: '#f59e0b', radius: 4.5, damage: activeLaserDmg * 1.1 },
-                { id: Math.random().toString(), x: px, y: py - 20, vx: 0, vy: -12.5, color: '#f59e0b', radius: 4.5, damage: activeLaserDmg * 1.1 },
-                { id: Math.random().toString(), x: px + 8, y: py - 16, vx: 1.0, vy: -12, color: '#f59e0b', radius: 4.5, damage: activeLaserDmg * 1.1 }
+                { id: Math.random().toString(), x: px - 8, y: py - 16, vx: -1.0, vy: -12, color: shipLaserColor, radius: 4.5, damage: activeLaserDmg * 1.1 },
+                { id: Math.random().toString(), x: px, y: py - 20, vx: 0, vy: -12.5, color: shipLaserColor, radius: 4.5, damage: activeLaserDmg * 1.1 },
+                { id: Math.random().toString(), x: px + 8, y: py - 16, vx: 1.0, vy: -12, color: shipLaserColor, radius: 4.5, damage: activeLaserDmg * 1.1 }
               );
             } else {
               // Level 5 (MAX) fires a heavy energy spread
               lasers.current.push(
-                { id: Math.random().toString(), x: px - 12, y: py - 14, vx: -2.0, vy: -12, color: '#38bdf8', radius: 5, damage: activeLaserDmg },
-                { id: Math.random().toString(), x: px - 4, y: py - 20, vx: -0.4, vy: -13, color: '#a3e635', radius: 5.5, damage: activeLaserDmg * 1.3 },
-                { id: Math.random().toString(), x: px + 4, y: py - 20, vx: 0.4, vy: -13, color: '#a3e635', radius: 5.5, damage: activeLaserDmg * 1.3 },
-                { id: Math.random().toString(), x: px + 12, y: py - 14, vx: 2.0, vy: -12, color: '#38bdf8', radius: 5, damage: activeLaserDmg }
+                { id: Math.random().toString(), x: px - 12, y: py - 14, vx: -2.0, vy: -12, color: shipLaserColor, radius: 5, damage: activeLaserDmg },
+                { id: Math.random().toString(), x: px - 4, y: py - 20, vx: -0.4, vy: -13, color: shipLaserColor, radius: 5.5, damage: activeLaserDmg * 1.3 },
+                { id: Math.random().toString(), x: px + 4, y: py - 20, vx: 0.4, vy: -13, color: shipLaserColor, radius: 5.5, damage: activeLaserDmg * 1.3 },
+                { id: Math.random().toString(), x: px + 12, y: py - 14, vx: 2.0, vy: -12, color: shipLaserColor, radius: 5, damage: activeLaserDmg }
               );
             }
           }
@@ -1277,7 +1601,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const normalCrashRadius = hazard.radius + 15;
 
           if (distance < normalCrashRadius) {
-            if (powerupShield.current > 0) {
+            const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
+            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.90 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.95 : 1.0;
+
+            if (isTalentShield) {
+              playSound('hit');
+              for (let i = 0; i < 18; i++) {
+                particles.current.push({
+                  x: hazard.x,
+                  y: hazard.y,
+                  vx: Math.random() * 7 - 3.5,
+                  vy: Math.random() * 7 - 3.5,
+                  radius: Math.random() * 3.5 + 1,
+                  color: activeShipRef.current?.color || '#38bdf8',
+                  alpha: 1.0,
+                  decay: Math.random() * 0.05 + 0.03,
+                });
+              }
+            } else if (powerupShield.current > 0) {
               const loss = getShieldResistanceDurationDecrease();
               powerupShield.current -= loss;
               if (powerupShield.current <= 0) {
@@ -1317,7 +1658,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (diff === 'easy') dmgScale = 0.6;
               else if (diff === 'medium') dmgScale = 0.85;
               
-              integrity.current = Math.max(0, integrity.current - Math.ceil(hazard.radius * 1.5 * dmgScale));
+              const rawDmg = Math.ceil(hazard.radius * 1.5 * dmgScale);
+              const finalDmg = Math.max(1, Math.floor(rawDmg * resistanceMult));
+              integrity.current = Math.max(0, integrity.current - finalDmg);
               playSound('hit');
               for (let i = 0; i < 15; i++) {
                 particles.current.push({
@@ -1530,6 +1873,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (pow.type === 'slowmo') logoSymbol = '⏱️';
         if (pow.type === 'repair') logoSymbol = '🩹';
         if (pow.type === 'shoot') logoSymbol = '💥';
+        if (pow.type === 'bomb') logoSymbol = '💣';
+        if (pow.type === 'mine') logoSymbol = '✴️';
         
         ctx.fillText(logoSymbol, 0, 1);
         ctx.restore();
@@ -1565,6 +1910,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               const heal = getRepairHealPercentage();
               integrity.current = Math.min(100, integrity.current + heal);
               powerupText = `SOIN +${heal} PV`;
+            } else if (pow.type === 'bomb') {
+              if (bombCooldown.current > 0) {
+                bombCooldown.current = 0;
+                powerupText = 'BOMBE PRÊTE 💣';
+              } else {
+                executeBombBlast();
+                bombCooldown.current = 0;
+                powerupText = 'BOMBE BONUS 💣';
+              }
+            } else if (pow.type === 'mine') {
+              if (mineCooldown.current > 0) {
+                mineCooldown.current = 0;
+                powerupText = 'MINES PRÊTES ✴️';
+              } else {
+                executeSpaceMines();
+                mineCooldown.current = 0;
+                powerupText = 'MINES BONUS ✴️';
+              }
             }
 
             // Spawn text particle
@@ -1848,7 +2211,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const contactRadius = enemy.isMegaBoss ? 90 : (enemy.isBoss ? 45 : 28);
 
           if (distance < contactRadius) {
-            if (powerupShield.current > 0) {
+            const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
+            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.90 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.95 : 1.0;
+
+            if (isTalentShield) {
+              playSound('hit');
+              for (let i = 0; i < 20; i++) {
+                particles.current.push({
+                  x: enemy.x,
+                  y: enemy.y,
+                  vx: Math.random() * 8 - 4,
+                  vy: Math.random() * 8 - 4,
+                  radius: Math.random() * 4 + 1,
+                  color: activeShipRef.current?.color || '#22d3ee',
+                  alpha: 1.0,
+                  decay: Math.random() * 0.05 + 0.04,
+                });
+              }
+            } else if (powerupShield.current > 0) {
               const loss = getShieldResistanceDurationDecrease();
               powerupShield.current -= loss;
               
@@ -1872,7 +2252,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 });
               }
             } else {
-              integrity.current = Math.max(0, integrity.current - (enemy.isMegaBoss ? 100 : (enemy.isBoss ? 40 : 20)));
+              const baseDmg = enemy.isMegaBoss ? 100 : (enemy.isBoss ? 40 : 20);
+              const finalDmg = Math.max(1, Math.floor(baseDmg * resistanceMult));
+              integrity.current = Math.max(0, integrity.current - finalDmg);
               playSound('hit');
             }
             
@@ -1941,7 +2323,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const distance = Math.sqrt(dx * dx + dy * dy);
 
           if (distance < bul.radius + 15) {
-            if (powerupShield.current > 0) {
+            const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
+            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.90 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.95 : 1.0;
+
+            if (isTalentShield) {
+              playSound('hit');
+              for (let i = 0; i < 8; i++) {
+                particles.current.push({
+                  x: bul.x,
+                  y: bul.y,
+                  vx: Math.random() * 4 - 2,
+                  vy: Math.random() * 4 - 2,
+                  radius: Math.random() * 2 + 1,
+                  color: activeShipRef.current?.color || '#38bdf8',
+                  alpha: 1.0,
+                  decay: Math.random() * 0.05 + 0.04,
+                });
+              }
+            } else if (powerupShield.current > 0) {
               // Shield takes impact with absolutely zero structural hull damage!
               const loss = getShieldResistanceDurationDecrease() / 3;
               powerupShield.current -= loss;
@@ -1969,7 +2368,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             } else {
               const diff = difficultyRef.current;
               const dmgValue = diff === 'easy' ? 6 : (diff === 'medium' ? 8 : 10);
-              integrity.current = Math.max(0, integrity.current - dmgValue);
+              const finalDmg = Math.max(1, Math.floor(dmgValue * resistanceMult));
+              integrity.current = Math.max(0, integrity.current - finalDmg);
               playSound('hit');
 
               // Flash impact sparks
@@ -2175,6 +2575,178 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return laser.y > -40;
       });
 
+      // F2. MOVEMENT, RENDERING & DETONATION OF SPACE MINES (Explode on non-player impact)
+      spaceMines.current = spaceMines.current.filter((mine) => {
+        mine.life -= deltaTime;
+        if (mine.life <= 0) return false;
+
+        mine.vx *= 0.965;
+        mine.vy *= 0.965;
+        mine.x += mine.vx * (deltaTime / 12);
+        mine.y += mine.vy * (deltaTime / 12) - 0.15 * (deltaTime / 12);
+        mine.spin += 0.06 * (deltaTime / 12);
+
+        // Bounce gently off side walls
+        if (mine.x < 16) {
+          mine.x = 16;
+          mine.vx = Math.abs(mine.vx);
+        } else if (mine.x > canvas.width - 16) {
+          mine.x = canvas.width - 16;
+          mine.vx = -Math.abs(mine.vx);
+        }
+
+        // Draw spiked space mine
+        ctx.save();
+        ctx.translate(mine.x, mine.y);
+        ctx.rotate(mine.spin);
+        ctx.shadowColor = mine.color;
+        ctx.shadowBlur = 10;
+        ctx.strokeStyle = mine.color;
+        ctx.fillStyle = '#1e293b';
+        ctx.lineWidth = 1.8;
+
+        for (let sp = 0; sp < 6; sp++) {
+          const a = (sp / 6) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * (mine.radius + 4), Math.sin(a) * (mine.radius + 4));
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(0, 0, mine.radius * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Check collision with non-player bodies (hazards or enemies)
+        let detonated = false;
+        for (let h = 0; h < hazards.current.length; h++) {
+          const haz = hazards.current[h];
+          const d = Math.hypot(mine.x - haz.x, mine.y - haz.y);
+          if (d < mine.radius + haz.radius + 10) {
+            detonated = true;
+            break;
+          }
+        }
+        if (!detonated) {
+          for (let e = 0; e < enemies.current.length; e++) {
+            const en = enemies.current[e];
+            const limit = en.isMegaBoss ? 80 : (en.isBoss ? 42 : 22);
+            const d = Math.hypot(mine.x - en.x, mine.y - en.y);
+            if (d < mine.radius + limit) {
+              detonated = true;
+              break;
+            }
+          }
+        }
+
+        if (detonated) {
+          playSound('shield_break');
+          const mineLvl = upgradesRef.current?.mine?.power || 1;
+          const blastRadius = 62;
+          const blastDamage = 95 + (mineLvl - 1) * 40;
+
+          bombWaves.current.push({
+            x: mine.x,
+            y: mine.y,
+            radius: 8,
+            maxRadius: blastRadius,
+            alpha: 0.9,
+            color: '#facc15',
+          });
+
+          for (let p = 0; p < 20; p++) {
+            particles.current.push({
+              x: mine.x,
+              y: mine.y,
+              vx: Math.random() * 9 - 4.5,
+              vy: Math.random() * 9 - 4.5,
+              radius: Math.random() * 3.5 + 1.2,
+              color: Math.random() < 0.5 ? '#facc15' : '#fb923c',
+              alpha: 1.0,
+              decay: 0.04,
+            });
+          }
+
+          hazards.current = hazards.current.filter((haz) => {
+            if (Math.hypot(mine.x - haz.x, mine.y - haz.y) <= blastRadius + haz.radius) {
+              haz.hp -= blastDamage;
+              if (haz.hp <= 0) {
+                score.current += Math.round(haz.radius * 20);
+                gems.current.push({
+                  id: Math.random().toString(),
+                  x: haz.x,
+                  y: haz.y,
+                  radius: 9,
+                  speed: Math.random() * 1.5 + 2.0,
+                  type: 'emerald',
+                  color: '#10b981',
+                  value: 1,
+                });
+                return false;
+              }
+            }
+            return true;
+          });
+
+          enemies.current = enemies.current.filter((en) => {
+            const limit = en.isMegaBoss ? 75 : (en.isBoss ? 38 : 20);
+            if (Math.hypot(mine.x - en.x, mine.y - en.y) <= blastRadius + limit) {
+              en.hp -= blastDamage;
+              if (en.hp <= 0) {
+                const isMega = en.isMegaBoss;
+                score.current += isMega ? 15000 : (en.isBoss ? 2500 : 500);
+                const gemsToSpawn = isMega ? 70 : (en.isBoss ? 15 : 3);
+                for (let j = 0; j < gemsToSpawn; j++) {
+                  gems.current.push({
+                    id: Math.random().toString(),
+                    x: en.x + (Math.random() * 30 - 15),
+                    y: en.y + (Math.random() * 30 - 15),
+                    radius: 9,
+                    speed: Math.random() * 2.0 + 1.8,
+                    type: 'emerald',
+                    color: '#10b981',
+                    value: 1,
+                  });
+                }
+                if (en.isBoss) bossActive.current = false;
+                return false;
+              }
+            }
+            return true;
+          });
+
+          onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+          return false;
+        }
+
+        return mine.y > -40 && mine.y < canvas.height + 40;
+      });
+
+      // F3. RENDER BOMB & MINE SHOCKWAVES
+      bombWaves.current = bombWaves.current.filter((wave) => {
+        wave.radius += (wave.maxRadius > 150 ? 18 : 6) * (deltaTime / 12);
+        wave.alpha -= 0.045 * (deltaTime / 12);
+        if (wave.alpha <= 0 || wave.radius >= wave.maxRadius) return false;
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, wave.alpha);
+        ctx.strokeStyle = wave.color;
+        ctx.lineWidth = 4;
+        ctx.shadowColor = wave.color;
+        ctx.shadowBlur = 16;
+        ctx.beginPath();
+        ctx.arc(wave.x, wave.y, wave.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        return true;
+      });
+
       // G. DRAW MAGNETIC FIELDS & ATMOSPHERIC ARCS ON SHIP
       if (isPlayingRef.current) {
         if (powerupMagnet.current > 0) {
@@ -2281,16 +2853,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Render continuous special talent halo / crackling power-fields around the ship
         if (activeTalentTimer.current > 0) {
+          const hasTalentShield = (shipUpgradeLevelRef.current || 0) >= 3;
           ctx.save();
           ctx.translate(shipPos.current.x, shipPos.current.y);
           ctx.shadowColor = activeShipRef.current.color;
-          ctx.shadowBlur = 24;
+          ctx.shadowBlur = hasTalentShield ? 30 : 24;
           ctx.strokeStyle = activeShipRef.current.color;
-          ctx.lineWidth = 2.0 + Math.sin(timestamp * 0.02) * 0.8;
+          ctx.lineWidth = (hasTalentShield ? 3.2 : 2.0) + Math.sin(timestamp * 0.02) * 0.8;
           
           ctx.beginPath();
-          ctx.arc(0, 0, 31, 0, Math.PI * 2);
+          ctx.arc(0, 0, hasTalentShield ? 33 : 31, 0, Math.PI * 2);
           ctx.stroke();
+
+          if (hasTalentShield) {
+            ctx.save();
+            ctx.globalAlpha = 0.16;
+            ctx.fillStyle = activeShipRef.current.color;
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            ctx.rotate(timestamp * 0.004);
+            ctx.setLineDash([10, 8]);
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(0, 0, 38, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
 
           // draw electric crackles
           ctx.beginPath();
@@ -2453,6 +3043,80 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         ctx.restore();
+
+        // 4. SPACE MINES LAUNCH CIRCLE (Bottom Left HUD element when unlocked - 15s manual recharge)
+        if (unlockedPowerupsRef.current.includes('mine')) {
+          ctx.save();
+          const mineX = 70;
+          const mineY = canvas.height - 85;
+          const mineRadius = 34;
+
+          ctx.translate(mineX, mineY);
+
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+          ctx.beginPath();
+          ctx.arc(0, 0, mineRadius, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, mineRadius, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const minePct = mineCooldown.current <= 0 ? 1 : (1 - mineCooldown.current / 15000);
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 4;
+          ctx.shadowColor = '#facc15';
+          ctx.shadowBlur = mineCooldown.current <= 0 ? 14 : 0;
+          ctx.beginPath();
+          ctx.arc(0, 0, mineRadius, -Math.PI / 2, minePct * Math.PI * 2 - Math.PI / 2);
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          if (mineCooldown.current <= 0) {
+            ctx.font = 'bold 18px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+            ctx.fillText('✴️', 0, -4);
+            ctx.font = 'bold 8px "Orbitron", sans-serif';
+            ctx.fillStyle = '#facc15';
+            ctx.shadowBlur = 0;
+            ctx.fillText('MINES', 0, 14);
+          } else {
+            ctx.font = 'bold 12px "Orbitron", sans-serif';
+            ctx.fillStyle = '#fef08a';
+            ctx.shadowBlur = 0;
+            ctx.fillText(`${Math.ceil(mineCooldown.current / 1000)}s`, 0, 0);
+          }
+          ctx.restore();
+        }
+
+        // 5. BOMBE STATUS INDICATOR (Manual-only 10s recharge when unlocked)
+        if (unlockedPowerupsRef.current.includes('bomb')) {
+          ctx.save();
+          const bx = 76;
+          const by = unlockedPowerupsRef.current.includes('mine') ? canvas.height - 134 : canvas.height - 85;
+          const isReady = bombCooldown.current <= 0;
+          const manSec = Math.ceil(bombCooldown.current / 1000);
+          ctx.fillStyle = isReady ? 'rgba(124, 45, 18, 0.85)' : 'rgba(15, 23, 42, 0.8)';
+          ctx.strokeStyle = isReady ? '#fb923c' : 'rgba(148, 163, 184, 0.3)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(bx - 56, by - 13, 112, 26, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = 'bold 9px "Orbitron", sans-serif';
+          ctx.fillStyle = isReady ? '#fed7aa' : '#94a3b8';
+          ctx.fillText(
+            isReady ? '💣 BOMBE PRÊTE' : `💣 ${manSec}s`,
+            bx,
+            by
+          );
+          ctx.restore();
+        }
       }
 
       animId = requestAnimationFrame(loop);
