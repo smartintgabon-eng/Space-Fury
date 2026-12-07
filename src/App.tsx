@@ -36,7 +36,7 @@ const DEFAULT_UPGRADES: UpgradesState = {
   repair: { duration: 1, spawn: 1, power: 1 },
   shoot: { duration: 1, spawn: 1, power: 1 },
   bomb: { duration: 1, spawn: 1, power: 1 },
-  mine: { duration: 1, spawn: 1, power: 1 }
+  mine: { duration: 1, spawn: 1, power: 1, damage: 1 }
 };
 
 const DEFAULT_UNLOCKED_POWERUPS: PowerUpType[] = ['shield'];
@@ -324,11 +324,11 @@ export default function App() {
     }
   };
 
-  // Handle Individual Ship Upgrade (Lv1: 2000, Lv2: 5000, Lv3: 10000)
+  // Handle Individual Ship Upgrade (Lv1: 2000, Lv2: 5000, Lv3: 10000, Lv4: 15000)
   const handleUpgradeShip = (shipId: string) => {
     const currentLvl = shipUpgrades[shipId] || 0;
-    if (currentLvl >= 3 || !unlockedShipsIds.includes(shipId)) return;
-    const cost = currentLvl === 0 ? 2000 : currentLvl === 1 ? 5000 : 10000;
+    if (currentLvl >= 4 || !unlockedShipsIds.includes(shipId)) return;
+    const cost = currentLvl === 0 ? 2000 : currentLvl === 1 ? 5000 : currentLvl === 2 ? 10000 : 15000;
     if (totalGems >= cost) {
       const newGemsVal = totalGems - cost;
       const updatedShipUpgrades = {
@@ -344,12 +344,13 @@ export default function App() {
   };
 
   // Handle Buying Power-up Upgrades in the Atelier
-  const handleUpgradePowerup = (type: keyof UpgradesState, stat: 'duration' | 'spawn' | 'power', cost: number) => {
+  const handleUpgradePowerup = (type: keyof UpgradesState, stat: 'duration' | 'spawn' | 'power' | 'damage', cost: number) => {
     if (!unlockedPowerups.includes(type)) return;
-    if (totalGems >= cost) {
-      const currentVal = upgrades[type]?.[stat] || 1;
+    const currentVal = upgrades[type]?.[stat] || 1;
+    const expectedCost = stat === 'damage' ? 100 + (currentVal - 1) * 100 : cost;
+    if (totalGems >= expectedCost) {
       if (currentVal < 5) {
-        const newGemsVal = totalGems - cost;
+        const newGemsVal = totalGems - expectedCost;
         const updatedUpgrades = {
           ...upgrades,
           [type]: {
@@ -415,10 +416,14 @@ export default function App() {
 
   // Powerup status reports from 2D thread
   const handlePowerUpStatus = (powerUp: string, duration: number) => {
-    setPowerupDurations((prev) => ({
-      ...prev,
-      [powerUp]: duration,
-    }));
+    setPowerupDurations((prev) =>
+      prev[powerUp as keyof typeof prev] === duration
+        ? prev
+        : {
+            ...prev,
+            [powerUp]: duration,
+          }
+    );
   };
 
   // Promo Code verification & award system

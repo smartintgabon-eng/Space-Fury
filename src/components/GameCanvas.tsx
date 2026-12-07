@@ -18,6 +18,7 @@ interface Laser {
   radius: number;
   damage: number;
   isLightning?: boolean;
+  isTalent?: boolean;
 }
 
 interface SpaceMine {
@@ -152,6 +153,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const bombCooldown = useRef(0);
   const mineCooldown = useRef(0);
   const lastTouchTime = useRef(0);
+  const lastShipBombTapRef = useRef(0);
+  const nebulaGradientRef = useRef<CanvasGradient | null>(null);
+  const lastStatsSyncTimeRef = useRef(0);
+  const lastReportedStatsRef = useRef({ score: -1, gems: -1, integrity: -1 });
+  const lastReportedPowerupsRef = useRef({ shield: -1, magnet: -1, slowmo: -1, shoot: -1 });
   const spaceMines = useRef<SpaceMine[]>([]);
   const bombWaves = useRef<BombWave[]>([]);
   
@@ -184,6 +190,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       powerupShoot.current = 0;
       bombCooldown.current = 0;
       mineCooldown.current = 0;
+      lastShipBombTapRef.current = 0;
+      lastStatsSyncTimeRef.current = 0;
+      lastReportedStatsRef.current = { score: -1, gems: -1, integrity: -1 };
+      lastReportedPowerupsRef.current = { shield: -1, magnet: -1, slowmo: -1, shoot: -1 };
       spaceMines.current = [];
       bombWaves.current = [];
       
@@ -556,7 +566,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           vy: -20,
           color: '#22d3ee',
           radius: 18,
-          damage: superDmg * 1.8
+          damage: superDmg * 1.8,
+          isTalent: true
         });
         break;
       }
@@ -564,8 +575,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Fulgurance Rose: double-tir hyper rapide
         // 2 parallel lines of lightning bolts
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 11, y: py - 18, vx: 0, vy: -18, color: '#fbcfe8', radius: 6, damage: superDmg },
-          { id: Math.random().toString(), x: px + 11, y: py - 18, vx: 0, vy: -18, color: '#fbcfe8', radius: 6, damage: superDmg }
+          { id: Math.random().toString(), x: px - 11, y: py - 18, vx: 0, vy: -18, color: '#fbcfe8', radius: 6, damage: superDmg, isTalent: true },
+          { id: Math.random().toString(), x: px + 11, y: py - 18, vx: 0, vy: -18, color: '#fbcfe8', radius: 6, damage: superDmg, isTalent: true }
         );
         break;
       }
@@ -573,18 +584,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Tir Or Sacré: waves of golden energy
         // 3 parallel ranges of sacred vertical beams
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 18, y: py - 18, vx: -0.4, vy: -14, color: '#fbbf24', radius: 9, damage: superDmg },
-          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -15, color: '#fbbf24', radius: 10, damage: superDmg * 1.2 },
-          { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0.4, vy: -14, color: '#fbbf24', radius: 9, damage: superDmg }
+          { id: Math.random().toString(), x: px - 18, y: py - 18, vx: -0.4, vy: -14, color: '#fbbf24', radius: 9, damage: superDmg, isTalent: true },
+          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -15, color: '#fbbf24', radius: 10, damage: superDmg * 1.2, isTalent: true },
+          { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0.4, vy: -14, color: '#fbbf24', radius: 9, damage: superDmg, isTalent: true }
         );
         break;
       }
       case 'pinkie-jet': {
         // Pinkie Jet: 3 rafales rose magenta continues
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 18, y: py - 18, vx: 0, vy: -17, color: '#ec4899', radius: 7, damage: superDmg },
-          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -18, color: '#f472b6', radius: 8, damage: superDmg * 1.1 },
-          { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0, vy: -17, color: '#ec4899', radius: 7, damage: superDmg }
+          { id: Math.random().toString(), x: px - 18, y: py - 18, vx: 0, vy: -17, color: '#ec4899', radius: 7, damage: superDmg, isTalent: true },
+          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -18, color: '#f472b6', radius: 8, damage: superDmg * 1.1, isTalent: true },
+          { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0, vy: -17, color: '#ec4899', radius: 7, damage: superDmg, isTalent: true }
         );
         break;
       }
@@ -592,10 +603,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Phoenix Vert: Tir quadruple en 4 rangées parallèles
         // 4 separate parallel rows of lime-green plasma
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 26, y: py - 15, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg },
-          { id: Math.random().toString(), x: px - 9, y: py - 20, vx: 0, vy: -16, color: '#a3e635', radius: 8, damage: superDmg * 1.1 },
-          { id: Math.random().toString(), x: px + 9, y: py - 20, vx: 0, vy: -16, color: '#a3e635', radius: 8, damage: superDmg * 1.1 },
-          { id: Math.random().toString(), x: px + 26, y: py - 15, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg }
+          { id: Math.random().toString(), x: px - 26, y: py - 15, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg, isTalent: true },
+          { id: Math.random().toString(), x: px - 9, y: py - 20, vx: 0, vy: -16, color: '#a3e635', radius: 8, damage: superDmg * 1.1, isTalent: true },
+          { id: Math.random().toString(), x: px + 9, y: py - 20, vx: 0, vy: -16, color: '#a3e635', radius: 8, damage: superDmg * 1.1, isTalent: true },
+          { id: Math.random().toString(), x: px + 26, y: py - 15, vx: 0, vy: -16, color: '#84cc16', radius: 7, damage: superDmg, isTalent: true }
         );
         break;
       }
@@ -603,10 +614,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Éclair Diamant: Tir quadruple en 4 rangées d'éclairs azurs traversant obstacles
         // 4 columns/rows of piercing lightning bolts that pierce obstacles
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 27, y: py - 15, vx: 0, vy: -20, color: '#0ea5e9', radius: 5, damage: superDmg, isLightning: true },
-          { id: Math.random().toString(), x: px - 9, y: py - 18, vx: 0, vy: -20, color: '#bae6fd', radius: 5, damage: superDmg, isLightning: true },
-          { id: Math.random().toString(), x: px + 9, y: py - 18, vx: 0, vy: -20, color: '#bae6fd', radius: 5, damage: superDmg, isLightning: true },
-          { id: Math.random().toString(), x: px + 27, y: py - 15, vx: 0, vy: -20, color: '#0ea5e9', radius: 5, damage: superDmg, isLightning: true }
+          { id: Math.random().toString(), x: px - 27, y: py - 15, vx: 0, vy: -20, color: '#0ea5e9', radius: 5, damage: superDmg, isLightning: true, isTalent: true },
+          { id: Math.random().toString(), x: px - 9, y: py - 18, vx: 0, vy: -20, color: '#bae6fd', radius: 5, damage: superDmg, isLightning: true, isTalent: true },
+          { id: Math.random().toString(), x: px + 9, y: py - 18, vx: 0, vy: -20, color: '#bae6fd', radius: 5, damage: superDmg, isLightning: true, isTalent: true },
+          { id: Math.random().toString(), x: px + 27, y: py - 15, vx: 0, vy: -20, color: '#0ea5e9', radius: 5, damage: superDmg, isLightning: true, isTalent: true }
         );
         break;
       }
@@ -614,9 +625,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Orion Jet: Tir triple à munitions orange & rouge propulsées à hyper-vitesse
         // 3 parallel straight lines firing at immense speed
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 16, y: py - 18, vx: 0, vy: -25, color: '#f97316', radius: 6, damage: superDmg },
-          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -26, color: '#ef4444', radius: 7, damage: superDmg * 1.1 },
-          { id: Math.random().toString(), x: px + 16, y: py - 18, vx: 0, vy: -25, color: '#f97316', radius: 6, damage: superDmg }
+          { id: Math.random().toString(), x: px - 16, y: py - 18, vx: 0, vy: -25, color: '#f97316', radius: 6, damage: superDmg, isTalent: true },
+          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -26, color: '#ef4444', radius: 7, damage: superDmg * 1.1, isTalent: true },
+          { id: Math.random().toString(), x: px + 16, y: py - 18, vx: 0, vy: -25, color: '#f97316', radius: 6, damage: superDmg, isTalent: true }
         );
         break;
       }
@@ -624,10 +635,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Faucon 4: Quadruple tir lourd de lasers blancs infligeant des ravages
         // 4 parallel columns of massive heavy lasers
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 25, y: py - 15, vx: 0, vy: -17, color: '#ffffff', radius: 9, damage: superDmg * 1.2 },
-          { id: Math.random().toString(), x: px - 8, y: py - 20, vx: 0, vy: -18, color: '#ef4444', radius: 9, damage: superDmg * 1.2 },
-          { id: Math.random().toString(), x: px + 8, y: py - 20, vx: 0, vy: -18, color: '#ef4444', radius: 9, damage: superDmg * 1.2 },
-          { id: Math.random().toString(), x: px + 25, y: py - 15, vx: 0, vy: -17, color: '#ffffff', radius: 9, damage: superDmg * 1.2 }
+          { id: Math.random().toString(), x: px - 25, y: py - 15, vx: 0, vy: -17, color: '#ffffff', radius: 9, damage: superDmg * 1.2, isTalent: true },
+          { id: Math.random().toString(), x: px - 8, y: py - 20, vx: 0, vy: -18, color: '#ef4444', radius: 9, damage: superDmg * 1.2, isTalent: true },
+          { id: Math.random().toString(), x: px + 8, y: py - 20, vx: 0, vy: -18, color: '#ef4444', radius: 9, damage: superDmg * 1.2, isTalent: true },
+          { id: Math.random().toString(), x: px + 25, y: py - 15, vx: 0, vy: -17, color: '#ffffff', radius: 9, damage: superDmg * 1.2, isTalent: true }
         );
         break;
       }
@@ -635,19 +646,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Split Fire: Tir triple sur-cadencé force + vitesse
         // 3 parallel columns of high energy fireballs
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 18, y: py - 18, vx: 0, vy: -22, color: '#f97316', radius: 8, damage: superDmg * 1.3 },
-          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -22, color: '#3b82f6', radius: 9, damage: superDmg * 1.4 },
-          { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0, vy: -22, color: '#f97316', radius: 8, damage: superDmg * 1.3 }
+          { id: Math.random().toString(), x: px - 18, y: py - 18, vx: 0, vy: -22, color: '#f97316', radius: 8, damage: superDmg * 1.3, isTalent: true },
+          { id: Math.random().toString(), x: px, y: py - 22, vx: 0, vy: -22, color: '#3b82f6', radius: 9, damage: superDmg * 1.4, isTalent: true },
+          { id: Math.random().toString(), x: px + 18, y: py - 18, vx: 0, vy: -22, color: '#f97316', radius: 8, damage: superDmg * 1.3, isTalent: true }
         );
         break;
       }
       case 'fire-light': {
         // Fire Light: 4 rafales feu rouge vif
         lasers.current.push(
-          { id: Math.random().toString(), x: px - 26, y: py - 15, vx: 0, vy: -22, color: '#ff1e1e', radius: 8, damage: superDmg * 1.35 },
-          { id: Math.random().toString(), x: px - 9, y: py - 20, vx: 0, vy: -23, color: '#ef4444', radius: 9, damage: superDmg * 1.45 },
-          { id: Math.random().toString(), x: px + 9, y: py - 20, vx: 0, vy: -23, color: '#ef4444', radius: 9, damage: superDmg * 1.45 },
-          { id: Math.random().toString(), x: px + 26, y: py - 15, vx: 0, vy: -22, color: '#ff1e1e', radius: 8, damage: superDmg * 1.35 }
+          { id: Math.random().toString(), x: px - 26, y: py - 15, vx: 0, vy: -22, color: '#ff1e1e', radius: 8, damage: superDmg * 1.35, isTalent: true },
+          { id: Math.random().toString(), x: px - 9, y: py - 20, vx: 0, vy: -23, color: '#ef4444', radius: 9, damage: superDmg * 1.45, isTalent: true },
+          { id: Math.random().toString(), x: px + 9, y: py - 20, vx: 0, vy: -23, color: '#ef4444', radius: 9, damage: superDmg * 1.45, isTalent: true },
+          { id: Math.random().toString(), x: px + 26, y: py - 15, vx: 0, vy: -22, color: '#ff1e1e', radius: 8, damage: superDmg * 1.35, isTalent: true }
         );
         break;
       }
@@ -660,7 +671,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           vy: -16,
           color: activeShipRef.current.color,
           radius: 8,
-          damage: superDmg
+          damage: superDmg,
+          isTalent: true
         });
       }
     }
@@ -694,10 +706,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     }
   };
 
+  const syncHudStats = (force = false) => {
+    const s = Math.floor(score.current);
+    const g = Math.floor(runGems.current);
+    const i = Math.floor(integrity.current);
+    const prev = lastReportedStatsRef.current;
+    if (!force && s === prev.score && g === prev.gems && i === prev.integrity) {
+      return;
+    }
+    const now = performance.now();
+    if (!force && g === prev.gems && i === prev.integrity && now - lastStatsSyncTimeRef.current < 90) {
+      return;
+    }
+    lastReportedStatsRef.current = { score: s, gems: g, integrity: i };
+    lastStatsSyncTimeRef.current = now;
+    onUpdateStatsRef.current(s, g, i);
+  };
+
   // Trigger Bombe blast: manual-only, repels & eliminates enemies/asteroids/projectiles ahead (10s cooldown)
   const executeBombBlast = (_source: 'manual' = 'manual') => {
     if (!unlockedPowerupsRef.current.includes('bomb') || bombCooldown.current > 0) return;
     bombCooldown.current = 10000;
+    lastShipBombTapRef.current = 0;
     playSound('shield_break');
 
     const px = shipPos.current.x;
@@ -852,7 +882,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       text: 'BOMBE ! 💣',
     });
 
-    onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+    syncHudStats(true);
   };
 
   // Trigger Mine spatiale launch: scatters 4 + (power-1)*2 mines, 15s manual recharge
@@ -906,6 +936,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const rect = canvas.parentElement?.getBoundingClientRect();
       canvas.width = rect?.width || 380;
       canvas.height = rect?.height || 700;
+
+      const ctx2d = canvas.getContext('2d', { alpha: false });
+      if (ctx2d) {
+        const grad = ctx2d.createRadialGradient(
+          canvas.width / 2, canvas.height / 3, 50,
+          canvas.width / 2, canvas.height / 2, canvas.width
+        );
+        grad.addColorStop(0, 'rgba(15, 23, 42, 0.45)');
+        grad.addColorStop(0.5, 'rgba(8, 47, 72, 0.17)');
+        grad.addColorStop(1, 'rgba(6, 6, 19, 0)');
+        nebulaGradientRef.current = grad;
+      }
       
       if (shipPos.current.x === 150 && shipPos.current.y === 500) {
         shipPos.current = { x: canvas.width / 2, y: canvas.height * 0.78 };
@@ -951,6 +993,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const onMouseDown = (e: MouseEvent) => {
+      // Ignore synthetic mousedown fired right after a touch tap on mobile
+      if (Date.now() - lastTouchTime.current < 550) return;
       isPointerActive.current = true;
       
       const rect = canvas.getBoundingClientRect();
@@ -983,16 +1027,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Check click on Bombe pill or on ship to trigger manual Bombe
+      // Check click on Bombe pill (1 click) or double-click on ship (2 clicks within 380ms) to trigger manual Bombe
       if (isPlayingRef.current && unlockedPowerupsRef.current.includes('bomb') && bombCooldown.current <= 0) {
         const bx = 76;
         const by = unlockedPowerupsRef.current.includes('mine') ? canvas.height - 134 : canvas.height - 85;
         const hitBombPill = Math.abs(relativeX - bx) <= 60 && Math.abs(relativeY - by) <= 18;
+        if (hitBombPill) {
+          executeBombBlast('manual');
+          return;
+        }
         const distToShip = Math.sqrt(
           (relativeX - shipPos.current.x) ** 2 + (relativeY - shipPos.current.y) ** 2
         );
-        if (hitBombPill || distToShip <= 46) {
-          executeBombBlast('manual');
+        if (distToShip <= 46) {
+          const now = Date.now();
+          if (now - lastShipBombTapRef.current <= 380) {
+            lastShipBombTapRef.current = 0;
+            executeBombBlast('manual');
+          } else {
+            lastShipBombTapRef.current = now;
+          }
         }
       }
       // Do NOT move the ship on click! Movement only occurs on cursor move or touch drag.
@@ -1043,16 +1097,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Check tap on Bombe pill or on ship to trigger manual Bombe
+        // Check tap on Bombe pill (1 tap) or double-tap on ship (2 taps within 380ms) to trigger manual Bombe
         if (isPlayingRef.current && unlockedPowerupsRef.current.includes('bomb') && bombCooldown.current <= 0) {
           const bx = 76;
           const by = unlockedPowerupsRef.current.includes('mine') ? canvas.height - 134 : canvas.height - 85;
           const hitBombPill = Math.abs(relativeX - bx) <= 62 && Math.abs(relativeY - by) <= 20;
+          if (hitBombPill) {
+            executeBombBlast('manual');
+            return;
+          }
           const distToShip = Math.sqrt(
             (relativeX - shipPos.current.x) ** 2 + (relativeY - shipPos.current.y) ** 2
           );
-          if (hitBombPill || distToShip <= 48) {
-            executeBombBlast('manual');
+          if (distToShip <= 48) {
+            const now = Date.now();
+            if (now - lastShipBombTapRef.current <= 380) {
+              lastShipBombTapRef.current = 0;
+              executeBombBlast('manual');
+            } else {
+              lastShipBombTapRef.current = now;
+            }
           }
         }
         // Do NOT move the ship on initial tap! Movement only occurs while sliding finger (touchmove).
@@ -1127,93 +1191,91 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
   }, []);
 
-  // Main game animation thread (60fps loop with max FPS limit)
+  // Main game animation thread (unlocked native refresh rate with deltaTime physics)
   useEffect(() => {
     let animId: number;
     let lastTime = performance.now();
-    const targetFPS = 60;
-    const targetFrameTime = 1000 / targetFPS; // 16.67ms
+    const initialCanvas = canvasRef.current;
+    const cachedCtx = initialCanvas?.getContext('2d', { alpha: false }) ?? null;
 
     const loop = (timestamp: number) => {
       const canvas = canvasRef.current;
-      const ctx = canvas?.getContext('2d');
+      const ctx = cachedCtx || canvas?.getContext('2d', { alpha: false });
       if (!canvas || !ctx) {
         animId = requestAnimationFrame(loop);
         return;
       }
 
-      const elapsed = timestamp - lastTime;
-      if (elapsed < targetFrameTime - 1.5) { // Micro-fraction buffer for smooth hardware-sync intervals
-        animId = requestAnimationFrame(loop);
-        return;
-      }
-
-      const deltaTime = Math.min(50, elapsed);
-      // Adjust lastTime to match the frame interval grid to prevent accumulation drift
-      lastTime = timestamp - (elapsed % targetFrameTime);
+      const deltaTime = Math.min(40, Math.max(1, timestamp - lastTime));
+      lastTime = timestamp;
+      const frameScale = deltaTime / 16.67;
 
       // 1. CLEAR AND SLATE COSMIC MATTE
       ctx.fillStyle = '#060613';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      // Subtle atmospheric deep nebular dust visual
-      const cloudGlow = ctx.createRadialGradient(
-        canvas.width / 2, canvas.height / 3, 50,
-        canvas.width / 2, canvas.height / 2, canvas.width
-      );
-      cloudGlow.addColorStop(0, 'rgba(15, 23, 42, 0.45)');
-      cloudGlow.addColorStop(0.5, 'rgba(8, 47, 72, 0.17)');
-      cloudGlow.addColorStop(1, 'rgba(6, 6, 19, 0)');
-      ctx.fillStyle = cloudGlow;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Subtle atmospheric deep nebular dust visual (cached gradient on resize)
+      if (nebulaGradientRef.current) {
+        ctx.fillStyle = nebulaGradientRef.current;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
 
-      // 2. PARALLAX STARFIELD MOVEMENT & DRAWING
-      stars.current.forEach((star) => {
-        const speedCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
-        star.y += star.speed * speedCoeff * (deltaTime / 12);
+      // 2. PARALLAX STARFIELD MOVEMENT & DRAWING (fast rect rendering)
+      const starList = stars.current;
+      const starSpeedCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
+      const starMoveScale = starSpeedCoeff * (deltaTime / 12);
+      for (let i = 0; i < starList.length; i++) {
+        const star = starList[i];
+        star.y += star.speed * starMoveScale;
         if (star.y > canvas.height) {
           star.y = -5;
           star.x = Math.random() * canvas.width;
         }
-
         ctx.fillStyle = star.color;
-        ctx.beginPath();
-        ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
-        ctx.fill();
-      });
+        const sSize = star.size * 1.6;
+        ctx.fillRect(star.x - star.size * 0.8, star.y - star.size * 0.8, sSize, sSize);
+      }
 
       // Update timer blocks
       if (isPlayingRef.current) {
         const diff = difficultyRef.current;
         gameTimer.current += deltaTime;
         
-        // Decay active statuses
+        // Decay active statuses (only notify React when integer second changes)
         if (powerupShield.current > 0) {
           powerupShield.current = Math.max(0, powerupShield.current - deltaTime);
-          onPowerUpStatusRef.current('shield', Math.ceil(powerupShield.current / 1000));
-        } else {
-          onPowerUpStatusRef.current('shield', 0);
+        }
+        const shieldSec = powerupShield.current > 0 ? Math.ceil(powerupShield.current / 1000) : 0;
+        if (lastReportedPowerupsRef.current.shield !== shieldSec) {
+          lastReportedPowerupsRef.current.shield = shieldSec;
+          onPowerUpStatusRef.current('shield', shieldSec);
         }
 
         if (powerupMagnet.current > 0) {
           powerupMagnet.current = Math.max(0, powerupMagnet.current - deltaTime);
-          onPowerUpStatusRef.current('magnet', Math.ceil(powerupMagnet.current / 1000));
-        } else {
-          onPowerUpStatusRef.current('magnet', 0);
+        }
+        const magnetSec = powerupMagnet.current > 0 ? Math.ceil(powerupMagnet.current / 1000) : 0;
+        if (lastReportedPowerupsRef.current.magnet !== magnetSec) {
+          lastReportedPowerupsRef.current.magnet = magnetSec;
+          onPowerUpStatusRef.current('magnet', magnetSec);
         }
 
         if (powerupSlowMo.current > 0) {
           powerupSlowMo.current = Math.max(0, powerupSlowMo.current - deltaTime);
-          onPowerUpStatusRef.current('slowmo', Math.ceil(powerupSlowMo.current / 1000));
-        } else {
-          onPowerUpStatusRef.current('slowmo', 0);
+        }
+        const slowmoSec = powerupSlowMo.current > 0 ? Math.ceil(powerupSlowMo.current / 1000) : 0;
+        if (lastReportedPowerupsRef.current.slowmo !== slowmoSec) {
+          lastReportedPowerupsRef.current.slowmo = slowmoSec;
+          onPowerUpStatusRef.current('slowmo', slowmoSec);
         }
 
         if (powerupShoot.current > 0) {
           powerupShoot.current = Math.max(0, powerupShoot.current - deltaTime);
-          onPowerUpStatusRef.current('shoot', Math.ceil(powerupShoot.current / 1000));
-        } else {
-          onPowerUpStatusRef.current('shoot', 0);
+        }
+        const shootSec = powerupShoot.current > 0 ? Math.ceil(powerupShoot.current / 1000) : 0;
+        if (lastReportedPowerupsRef.current.shoot !== shootSec) {
+          lastReportedPowerupsRef.current.shoot = shootSec;
+          onPowerUpStatusRef.current('shoot', shootSec);
         }
 
         // Decay manual Bomb cooldown (10s) and manual Space Mine cooldown (15s)
@@ -1264,13 +1326,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           talentCharge.current = 0;
         }
 
-        // Steer player ship using a smooth interpolation (lerping)
-        const lerpCoeff = 0.14;
+        // Steer player ship using frame-rate independent interpolation
+        const lerpCoeff = 1 - Math.pow(1 - 0.14, frameScale);
         shipPos.current.x += (targetPos.current.x - shipPos.current.x) * lerpCoeff;
         shipPos.current.y += (targetPos.current.y - shipPos.current.y) * lerpCoeff;
 
         // Exhaust trailing combustion particles
-        if (Math.random() < 0.48) {
+        if (Math.random() < 0.48 * frameScale) {
           particles.current.push({
             x: shipPos.current.x + (Math.random() * 8 - 4),
             y: shipPos.current.y + 14,
@@ -1283,9 +1345,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           });
         }
 
-        // Game score tally points accrued passive flying
-        const pointsFactor = Math.floor(deltaTime / 30);
-        score.current += pointsFactor > 0 ? pointsFactor : 1;
+        // Game score tally points accrued passive flying (consistent across 60/120/144Hz)
+        score.current += frameScale;
+        syncHudStats(false);
 
         // Standard Spawning Constants
         const gameSec = gameTimer.current / 1000;
@@ -1407,6 +1469,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         powerupTypes.forEach((pType) => {
           if (!unlockedPowerupsRef.current.includes(pType)) return;
+          if (pType === 'slowmo' && enemies.current.length > 0) return;
           powerupSpawnCountdowns.current[pType] -= deltaTime;
           if (powerupSpawnCountdowns.current[pType] <= 0) {
             powerupSpawnCountdowns.current[pType] = getNextPowerupInterval(pType);
@@ -1547,14 +1610,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         hazard.y += Math.sin(hazard.angle) * hazard.speed * slowCoeff * (deltaTime / 12);
 
         if (hazard.hType === 'comet') {
-          const tailGrad = ctx.createLinearGradient(
-            hazard.x, hazard.y, 
-            hazard.x - Math.cos(hazard.angle) * 35, hazard.y - Math.sin(hazard.angle) * 35
-          );
-          tailGrad.addColorStop(0, 'rgba(244, 63, 94, 0.7)');
-          tailGrad.addColorStop(1, 'rgba(244, 63, 94, 0)');
-          ctx.strokeStyle = tailGrad;
-          ctx.lineWidth = hazard.radius * 1.5;
+          ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+          ctx.lineWidth = hazard.radius * 1.4;
           ctx.beginPath();
           ctx.moveTo(hazard.x, hazard.y);
           ctx.lineTo(hazard.x - Math.cos(hazard.angle) * 35, hazard.y - Math.sin(hazard.angle) * 35);
@@ -1566,11 +1623,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.translate(hazard.x, hazard.y);
         ctx.rotate(hazard.spinAngle);
         
-        ctx.fillStyle = 'rgba(12, 10, 20, 0.82)';
+        ctx.fillStyle = 'rgba(12, 10, 20, 0.85)';
         ctx.strokeStyle = hazard.color;
         ctx.lineWidth = 2.0;
-        ctx.shadowColor = hazard.color;
-        ctx.shadowBlur = 8;
 
         ctx.beginPath();
         if (hazard.hType === 'asteroid') {
@@ -1681,7 +1736,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 onGameOverRef.current(score.current, runGems.current);
               }
             }
-            onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+            syncHudStats(true);
             return false;
           }
         }
@@ -1765,8 +1820,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Render diamond facet green Emerald gems!
         ctx.save();
         ctx.translate(gem.x, gem.y);
-        ctx.shadowColor = gem.color;
-        ctx.shadowBlur = gem.value > 5 ? 16 : 8;
         ctx.fillStyle = gem.color;
 
         ctx.beginPath();
@@ -1841,7 +1894,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               });
             }
 
-            onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+            syncHudStats(false);
             return false;
           }
         }
@@ -1857,11 +1910,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Draw animated power-up emojis based on selection options
         ctx.save();
         ctx.translate(pow.x, pow.y);
-        
-        ctx.shadowColor = '#000000';
-        ctx.shadowBlur = 5;
-        ctx.shadowOffsetX = 1;
-        ctx.shadowOffsetY = 1;
 
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -1957,7 +2005,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               });
             }
 
-            onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+            syncHudStats(false);
             return false;
           }
         }
@@ -2084,8 +2132,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Draw Hostile SpaceFury Invaders Rendering
         ctx.save();
         ctx.translate(enemy.x, enemy.y);
-        ctx.shadowColor = enemy.color;
-        ctx.shadowBlur = 10;
         
         if (enemy.isBoss) {
           if (enemy.isMegaBoss) {
@@ -2279,7 +2325,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (enemy.isBoss) {
                 bossActive.current = false;
               }
-              onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+              syncHudStats(true);
               return false; // delete dead
             }
 
@@ -2288,7 +2334,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               playSound('gameover');
               onGameOverRef.current(score.current, runGems.current);
             }
-            onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+            syncHudStats(true);
           }
         }
 
@@ -2305,16 +2351,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         bul.y += bul.vy * slowCoeff * (deltaTime / 12);
         bul.x += (bul.vx || 0) * slowCoeff * (deltaTime / 12);
 
-        // Draw red plasma pulse particles
-        ctx.save();
-        ctx.translate(bul.x, bul.y);
-        ctx.shadowColor = bul.color;
-        ctx.shadowBlur = 6;
+        // Draw red plasma pulse particles (lightweight circle without shadowBlur)
         ctx.fillStyle = bul.color;
         ctx.beginPath();
-        ctx.arc(0, 0, bul.radius, 0, Math.PI * 2);
+        ctx.arc(bul.x, bul.y, bul.radius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
 
         // Check hit onto player ship
         if (isPlayingRef.current) {
@@ -2392,7 +2433,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 onGameOverRef.current(score.current, runGems.current);
               }
             }
-            onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+            syncHudStats(true);
             return false;
           }
         }
@@ -2405,30 +2446,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         laser.y += laser.vy * (deltaTime / 12);
         laser.x += laser.vx * (deltaTime / 12);
 
-        // Draw laser projectiles
-        ctx.save();
-        ctx.translate(laser.x, laser.y);
-        ctx.shadowColor = laser.color;
-        ctx.shadowBlur = laser.isLightning ? 14 : 8;
-        ctx.fillStyle = laser.color;
-        
+        // Draw laser projectiles (fast direct drawing without shadowBlur)
         if (laser.isLightning) {
-          // Draw jagged bolt patterns
           ctx.strokeStyle = laser.color;
           ctx.lineWidth = 3;
           ctx.beginPath();
-          ctx.moveTo(0, 20);
-          ctx.lineTo(-6, 0);
-          ctx.lineTo(6, -10);
-          ctx.lineTo(0, -30);
+          ctx.moveTo(laser.x, laser.y + 20);
+          ctx.lineTo(laser.x - 6, laser.y);
+          ctx.lineTo(laser.x + 6, laser.y - 10);
+          ctx.lineTo(laser.x, laser.y - 30);
           ctx.stroke();
         } else {
-          // Draw standard glowing laser rects
-          ctx.beginPath();
-          ctx.rect(-laser.radius / 2, -15, laser.radius, 30);
-          ctx.fill();
+          ctx.fillStyle = laser.color;
+          ctx.fillRect(laser.x - laser.radius / 2, laser.y - 15, laser.radius, 30);
         }
-        ctx.restore();
+
+        // 0. Talent lasers intercept and destroy incoming enemy bullets (requires Ship Upgrade Lv4)
+        if (laser.isTalent && (shipUpgradeLevelRef.current || 0) >= 4 && enemyLasers.current.length > 0) {
+          enemyLasers.current = enemyLasers.current.filter((bul) => {
+            const hitBullet = Math.hypot(laser.x - bul.x, laser.y - bul.y) < laser.radius + (bul.radius || 5) + 10;
+            if (hitBullet) {
+              for (let p = 0; p < 4; p++) {
+                particles.current.push({
+                  x: bul.x,
+                  y: bul.y,
+                  vx: Math.random() * 5 - 2.5,
+                  vy: Math.random() * 5 - 2.5,
+                  radius: 2,
+                  color: laser.color,
+                  alpha: 0.95,
+                  decay: 0.08,
+                });
+              }
+            }
+            return !hitBullet;
+          });
+        }
 
         // 1. Check hitting hazards
         for (let h = 0; h < hazards.current.length; h++) {
@@ -2488,7 +2541,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               hazards.current.splice(h, 1);
             }
 
-            onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+            syncHudStats(false);
             if (laser.isLightning) {
               return true; // piercing!
             }
@@ -2564,7 +2617,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemies.current.splice(e, 1);
             }
 
-            onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+            syncHudStats(false);
             if (laser.isLightning) {
               return true; // piercing!
             }
@@ -2599,8 +2652,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.save();
         ctx.translate(mine.x, mine.y);
         ctx.rotate(mine.spin);
-        ctx.shadowColor = mine.color;
-        ctx.shadowBlur = 10;
         ctx.strokeStyle = mine.color;
         ctx.fillStyle = '#1e293b';
         ctx.lineWidth = 1.8;
@@ -2647,9 +2698,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (detonated) {
           playSound('shield_break');
-          const mineLvl = upgradesRef.current?.mine?.power || 1;
+          const mineDmgLvl = upgradesRef.current?.mine?.damage || 1;
           const blastRadius = 62;
-          const blastDamage = 95 + (mineLvl - 1) * 40;
+          const blastDamage = 95 + (mineDmgLvl - 1) * 70;
 
           bombWaves.current.push({
             x: mine.x,
@@ -2721,7 +2772,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             return true;
           });
 
-          onUpdateStatsRef.current(score.current, runGems.current, integrity.current);
+          syncHudStats(false);
           return false;
         }
 
@@ -2734,16 +2785,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         wave.alpha -= 0.045 * (deltaTime / 12);
         if (wave.alpha <= 0 || wave.radius >= wave.maxRadius) return false;
 
-        ctx.save();
         ctx.globalAlpha = Math.max(0, wave.alpha);
         ctx.strokeStyle = wave.color;
         ctx.lineWidth = 4;
-        ctx.shadowColor = wave.color;
-        ctx.shadowBlur = 16;
         ctx.beginPath();
         ctx.arc(wave.x, wave.y, wave.radius, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.restore();
+        ctx.globalAlpha = 1;
         return true;
       });
 
@@ -2784,14 +2832,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const deltaVelX = targetPos.current.x - shipPos.current.x;
         const tiltAngle = Math.max(-0.45, Math.min(0.45, deltaVelX * 0.009));
         ctx.rotate(tiltAngle);
-
-        ctx.shadowColor = activeShipRef.current.color;
-        ctx.shadowBlur = 10;
         
         // Render exhaust flame
-        ctx.save();
-        ctx.shadowColor = '#f97316';
-        ctx.shadowBlur = 12;
         ctx.fillStyle = '#f97316';
         ctx.beginPath();
         ctx.moveTo(-6, 8);
@@ -2799,14 +2841,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.lineTo(6, 8);
         ctx.closePath();
         ctx.fill();
-        ctx.restore();
 
         // Unique Ship visuals based on current colors
         ctx.strokeStyle = activeShipRef.current.color;
         ctx.fillStyle = '#0b0f19';
         ctx.lineWidth = 3.0;
-        ctx.shadowColor = activeShipRef.current.color;
-        ctx.shadowBlur = 14;
 
         ctx.beginPath();
         ctx.moveTo(0, -22);          // Nose
@@ -2821,8 +2860,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Sleek Pilot Cockpit glass
         ctx.fillStyle = '#ffffff';
-        ctx.shadowColor = '#ffffff';
-        ctx.shadowBlur = 4;
         ctx.beginPath();
         ctx.moveTo(0, -14);
         ctx.lineTo(4, -3);
@@ -2837,8 +2874,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (powerupShield.current > 0) {
           ctx.save();
           ctx.translate(shipPos.current.x, shipPos.current.y);
-          ctx.shadowColor = '#22d3ee';
-          ctx.shadowBlur = 16;
           ctx.strokeStyle = '#22d3ee';
           ctx.lineWidth = 2.4;
           
@@ -2856,8 +2891,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const hasTalentShield = (shipUpgradeLevelRef.current || 0) >= 3;
           ctx.save();
           ctx.translate(shipPos.current.x, shipPos.current.y);
-          ctx.shadowColor = activeShipRef.current.color;
-          ctx.shadowBlur = hasTalentShield ? 30 : 24;
           ctx.strokeStyle = activeShipRef.current.color;
           ctx.lineWidth = (hasTalentShield ? 3.2 : 2.0) + Math.sin(timestamp * 0.02) * 0.8;
           
@@ -2866,11 +2899,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.stroke();
 
           if (hasTalentShield) {
-            ctx.save();
             ctx.globalAlpha = 0.16;
             ctx.fillStyle = activeShipRef.current.color;
             ctx.fill();
-            ctx.restore();
+            ctx.globalAlpha = 1;
 
             ctx.save();
             ctx.rotate(timestamp * 0.004);
@@ -2897,15 +2929,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // I. FX PARTICLES PHYSICS
+      // I. FX PARTICLES PHYSICS (capped at 120 max for ultra-high FPS)
+      if (particles.current.length > 120) {
+        particles.current.splice(0, particles.current.length - 120);
+      }
       particles.current = particles.current.filter((p) => {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.alpha -= p.decay;
+        p.x += p.vx * frameScale;
+        p.y += p.vy * frameScale;
+        p.alpha -= p.decay * frameScale;
 
         if (p.alpha <= 0) return false;
 
-        ctx.save();
         ctx.globalAlpha = Math.min(1, Math.max(0, p.alpha));
         ctx.fillStyle = p.color;
         
@@ -2918,10 +2952,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
           ctx.fill();
         }
-        
-        ctx.restore();
         return true;
       });
+      ctx.globalAlpha = 1;
 
       // J. RENDERING HUD WARNING AND TALENT GAUGE BUTTONS
       if (isPlayingRef.current) {
@@ -2938,8 +2971,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           
           ctx.font = 'black 14px "Orbitron", sans-serif';
           ctx.fillStyle = '#ef4444';
-          ctx.shadowColor = '#ef4444';
-          ctx.shadowBlur = 12;
           ctx.fillText(enemyWarningText.current, canvas.width / 2, canvas.height * 0.28);
           ctx.restore();
         }
@@ -2997,9 +3028,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const activeColor = activeShipRef.current.color;
         ctx.strokeStyle = activeColor;
         ctx.lineWidth = 4.5;
-        ctx.shadowColor = activeColor;
-        // Glow if talent is active or ready!
-        ctx.shadowBlur = (talentCharge.current >= 100 || activeTalentTimer.current > 0) ? 16 : 0;
         
         ctx.beginPath();
         const progressPct = activeTalentTimer.current > 0 
@@ -3016,7 +3044,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (activeTalentTimer.current > 0) {
           ctx.font = 'bold 11px "Orbitron", sans-serif';
           ctx.fillStyle = '#ffffff';
-          ctx.shadowBlur = 4;
           ctx.fillText('ACTIF', 0, -6);
           
           ctx.font = 'black 14px "Orbitron", sans-serif';
@@ -3024,14 +3051,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fillText(`${Math.ceil(activeTalentTimer.current / 1000)}s`, 0, 8);
         } else if (talentCharge.current >= 100) {
           ctx.font = 'bold 22px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-          ctx.shadowBlur = 8;
-          ctx.shadowColor = '#ffffff';
           ctx.fillText('⚡', 0, -2);
           
           // Small sub text ready signal
           ctx.font = 'bold 10px "Orbitron", sans-serif';
           ctx.fillStyle = activeColor;
-          ctx.shadowBlur = 0;
           ctx.fillText('PRÊT', 0, 16);
         } else {
           ctx.font = '10px "Orbitron", sans-serif';
@@ -3067,8 +3091,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const minePct = mineCooldown.current <= 0 ? 1 : (1 - mineCooldown.current / 15000);
           ctx.strokeStyle = '#facc15';
           ctx.lineWidth = 4;
-          ctx.shadowColor = '#facc15';
-          ctx.shadowBlur = mineCooldown.current <= 0 ? 14 : 0;
           ctx.beginPath();
           ctx.arc(0, 0, mineRadius, -Math.PI / 2, minePct * Math.PI * 2 - Math.PI / 2);
           ctx.stroke();
@@ -3080,12 +3102,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.fillText('✴️', 0, -4);
             ctx.font = 'bold 8px "Orbitron", sans-serif';
             ctx.fillStyle = '#facc15';
-            ctx.shadowBlur = 0;
             ctx.fillText('MINES', 0, 14);
           } else {
             ctx.font = 'bold 12px "Orbitron", sans-serif';
             ctx.fillStyle = '#fef08a';
-            ctx.shadowBlur = 0;
             ctx.fillText(`${Math.ceil(mineCooldown.current / 1000)}s`, 0, 0);
           }
           ctx.restore();

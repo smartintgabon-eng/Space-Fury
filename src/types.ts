@@ -56,6 +56,7 @@ export interface PowerUpUpgrade {
   duration: number; // Level 1..5
   spawn: number;    // Level 1..5
   power: number;    // Level 1..5
+  damage?: number;  // Level 1..5 (used by Mine Spatiale Puissance)
 }
 
 export interface UpgradesState {

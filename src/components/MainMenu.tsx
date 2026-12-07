@@ -23,7 +23,7 @@ interface MainMenuProps {
   onUnlockPowerup: (type: keyof UpgradesState) => void;
   shipUpgrades: Record<string, number>;
   onUpgradeShip: (shipId: string) => void;
-  onUpgradePowerup: (type: keyof UpgradesState, stat: 'duration' | 'spawn' | 'power', cost: number) => void;
+  onUpgradePowerup: (type: keyof UpgradesState, stat: 'duration' | 'spawn' | 'power' | 'damage', cost: number) => void;
   onSelectShip: (index: number) => void;
   onBuyShip: (id: string, cost: number) => void;
   onStartGame: () => void;
@@ -130,7 +130,22 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     return 30 + (currentLvl - 1) * 10; // Lv1->2: 30, Lv2->3: 40, Lv3->4: 50, Lv4->5: 60
   };
 
-  const powerupMeta = [
+  const getDamageUpgradeCost = (currentLvl: number) => {
+    if (currentLvl >= 5) return 99999;
+    return 100 + (currentLvl - 1) * 100; // Lv1->2: 100, Lv2->3: 200, Lv3->4: 300, Lv4->5: 400
+  };
+
+  const powerupMeta: Array<{
+    id: keyof UpgradesState;
+    name: string;
+    desc: string;
+    durationLabel: string;
+    powerLabel: string;
+    damageLabel?: string;
+    hasDuration: boolean;
+    hasSpawn: boolean;
+    hasDamage?: boolean;
+  }> = [
     {
       id: 'shield' as keyof UpgradesState,
       name: 'Bouclier 🛡️',
@@ -191,8 +206,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       desc: 'Activation manuelle uniquement : disperse des mines explosives (4 +2/niv, recharge 15s).',
       durationLabel: 'Durée',
       powerLabel: 'Mines',
+      damageLabel: 'Puissance',
       hasDuration: false,
       hasSpawn: false,
+      hasDamage: true,
     },
   ];
 
@@ -474,31 +491,38 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 🔋 Recharge en combat en récoltant l’énergie spatiale. Charge à 100% pour presser <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">ESPACE</span> ou <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">CLIC</span>.
               </div>
 
-              {/* Individual Ship Upgrades (Lv1: 2000 +5%, Lv2: 5000 +5%, Lv3: 10000 Talent Shield) */}
+              {/* Individual Ship Upgrades (Lv1: 2000 +5%, Lv2: 5000 +5%, Lv3: 10000 Bouclier Talent, Lv4: 15000 Anti-Balles) */}
               {unlockedShipsIds.includes(activeShip.id) && (() => {
                 const currentShipLvl = shipUpgrades?.[activeShip.id] || 0;
-                const nextShipCost = currentShipLvl === 0 ? 2000 : currentShipLvl === 1 ? 5000 : currentShipLvl === 2 ? 10000 : 0;
+                const nextShipCost =
+                  currentShipLvl === 0 ? 2000
+                  : currentShipLvl === 1 ? 5000
+                  : currentShipLvl === 2 ? 10000
+                  : currentShipLvl === 3 ? 15000
+                  : 0;
                 const nextPerkLabel = currentShipLvl === 0
                   ? 'Lv1 : +5% Résistance'
                   : currentShipLvl === 1
                     ? 'Lv2 : +5% Résistance'
                     : currentShipLvl === 2
                       ? 'Lv3 : Bouclier Talent'
-                      : 'MAX';
-                const canAffordShipUpgrade = currentShipLvl < 3 && totalGems >= nextShipCost;
+                      : currentShipLvl === 3
+                        ? 'Lv4 : Talent Anti-Balles'
+                        : 'MAX';
+                const canAffordShipUpgrade = currentShipLvl < 4 && totalGems >= nextShipCost;
 
                 return (
                   <div className="mt-2.5 pt-2.5 border-t border-slate-800 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-orbitron font-black text-amber-400 uppercase tracking-wider flex items-center gap-1">
                         <Shield className="w-3 h-3 text-amber-400" />
-                        Amélioration Vaisseau (Lv {currentShipLvl}/3)
+                        Amélioration Vaisseau (Lv {currentShipLvl}/4)
                       </span>
                       <div className="flex items-center gap-1">
-                        {[1, 2, 3].map((step) => (
+                        {[1, 2, 3, 4].map((step) => (
                           <div
                             key={step}
-                            className={`w-4 h-1.5 rounded-full transition-all ${
+                            className={`w-3.5 h-1.5 rounded-full transition-all ${
                               step <= currentShipLvl
                                 ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]'
                                 : 'bg-slate-800'
@@ -508,7 +532,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1 text-[8.5px]">
+                    <div className="grid grid-cols-2 gap-1 text-[8.5px]">
                       <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 1 ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
                         Lv1: +5% Rés.
                       </div>
@@ -516,11 +540,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                         Lv2: +5% Rés.
                       </div>
                       <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 3 ? 'bg-cyan-950/50 border-cyan-400/50 text-cyan-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
-                        Lv3: Bouclier
+                        Lv3: Bouclier Talent
+                      </div>
+                      <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 4 ? 'bg-pink-950/50 border-pink-400/50 text-pink-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
+                        Lv4: Anti-Balles
                       </div>
                     </div>
 
-                    {currentShipLvl < 3 ? (
+                    {currentShipLvl < 4 ? (
                       <button
                         onClick={() => onUpgradeShip(activeShip.id)}
                         disabled={!canAffordShipUpgrade}
@@ -538,7 +565,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       </button>
                     ) : (
                       <div className="w-full py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 font-orbitron font-black text-[9.5px] text-center uppercase tracking-widest">
-                        Vaisseau Amélioré au Maximum (+10% Rés. & Bouclier Talent)
+                        Vaisseau Max (+10% Rés., Bouclier & Anti-Balles)
                       </div>
                     )}
                   </div>
@@ -567,7 +594,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               const prevPowerup = idx > 0 ? powerupMeta[idx - 1] : null;
               const isNextToUnlock = !isPowerupUnlocked && prevPowerups.every((prev) => unlockedPowerups.includes(prev.id));
               const canUnlock = isNextToUnlock && totalGems >= nextPowerupUnlockCost;
-              const statColumnsCount = (p.hasDuration ? 1 : 0) + (p.hasSpawn ? 1 : 0) + 1;
+              const statColumnsCount = (p.hasDuration ? 1 : 0) + (p.hasSpawn ? 1 : 0) + (p.hasDamage ? 1 : 0) + 1;
 
               return (
                 <div key={p.id} className={`bg-slate-900 border p-3 rounded-2xl space-y-2.5 ${isPowerupUnlocked ? 'border-slate-850' : 'border-slate-800/70 opacity-95'}`}>
@@ -698,6 +725,38 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                         <span className="text-[8px] text-yellow-500 font-bold block mt-1 uppercase text-center bg-yellow-500/10 rounded py-0.5 border border-yellow-500/20">MAX</span>
                       )}
                     </div>
+
+                    {/* STAT Damage upgraded (Space Mines Puissance: 100 + 100/lvl) */}
+                    {p.hasDamage && (() => {
+                      const currentDamageLvl = upgradeGroup.damage || 1;
+                      const dmgCost = getDamageUpgradeCost(currentDamageLvl);
+                      return (
+                        <div className="flex flex-col space-y-1 bg-slate-950/60 p-2 rounded-xl border border-slate-850">
+                          <span className="text-slate-400 font-bold truncate">{p.damageLabel || 'Puissance'}</span>
+                          <div className="flex items-center space-x-0.5 my-1">
+                            {[1, 2, 3, 4, 5].map((idx) => (
+                              <div
+                                key={idx}
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  idx <= currentDamageLvl ? 'bg-orange-400 shadow-[0_0_4px_#fb923c]' : 'bg-slate-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          {currentDamageLvl < 5 ? (
+                            <button
+                              onClick={() => onUpgradePowerup(p.id, 'damage', dmgCost)}
+                              className="mt-1 bg-emerald-600/20 hover:bg-emerald-600/80 text-emerald-300 hover:text-white px-1.5 py-1 rounded-lg text-[9px] font-bold flex items-center justify-center gap-0.5 border border-emerald-500/20 cursor-pointer transition-colors"
+                            >
+                              <Gem className="w-2.5 h-2.5 text-emerald-400" />
+                              {dmgCost}
+                            </button>
+                          ) : (
+                            <span className="text-[8px] text-yellow-500 font-bold block mt-1 uppercase text-center bg-yellow-500/10 rounded py-0.5 border border-yellow-500/20">MAX</span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   )}
                 </div>
