@@ -19,6 +19,11 @@ interface MainMenuProps {
   soundEnabled: boolean;
   upgrades: UpgradesState;
   unlockedPowerups: PowerUpType[];
+  superPowerups: PowerUpType[];
+  activeSuperPowerups: PowerUpType[];
+  areAllClassicPowerupsMaxed: boolean;
+  onBuySuperPowerup: (type: PowerUpType) => void;
+  onToggleSuperPowerup: (type: PowerUpType, useSuper: boolean) => void;
   nextPowerupUnlockCost: number;
   onUnlockPowerup: (type: keyof UpgradesState) => void;
   shipUpgrades: Record<string, number>;
@@ -42,6 +47,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   soundEnabled,
   upgrades,
   unlockedPowerups,
+  superPowerups,
+  activeSuperPowerups,
+  areAllClassicPowerupsMaxed,
+  onBuySuperPowerup,
+  onToggleSuperPowerup,
   nextPowerupUnlockCost,
   onUnlockPowerup,
   shipUpgrades,
@@ -212,6 +222,49 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       hasDamage: true,
     },
   ];
+
+  const superPowerupMeta: Record<
+    PowerUpType,
+    { title: string; desc: string; cost?: number; comingSoon?: boolean }
+  > = {
+    shield: {
+      title: 'Super Bouclier Résistant',
+      desc: 'Résiste à tout tant que le temps d’activation n’est pas écoulé.',
+      cost: 20000,
+    },
+    magnet: {
+      title: 'Super Aimant à Power-Up',
+      desc: 'Attire uniquement les power-ups (sans les émeraudes).',
+      cost: 25000,
+    },
+    slowmo: {
+      title: 'Super Ralenti',
+      desc: 'Coming Soon...',
+      comingSoon: true,
+    },
+    repair: {
+      title: 'Super Soin Complet',
+      desc: 'Remplit directement toute la jauge d’intégrité à 100%.',
+      cost: 35000,
+    },
+    shoot: {
+      title: 'Super Tir Laser Destructeur',
+      desc: 'Élimine directement pendant la première moitié du temps actif.',
+      cost: 40000,
+    },
+    bomb: {
+      title: 'Super Bombe',
+      desc: 'Coming Soon...',
+      comingSoon: true,
+    },
+    mine: {
+      title: 'Super Mines Explosion Massive',
+      desc: 'Déclenche une explosion massive à très large portée.',
+      cost: 50000,
+    },
+  };
+
+  const superBuyOrder: PowerUpType[] = ['shield', 'magnet', 'repair', 'shoot', 'mine'];
 
   const getTalentFullDesc = (ship: Ship) => {
     const tSec = (shipUpgrades?.[ship.id] || 0) >= 5 ? 30 : 20;
@@ -492,7 +545,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 🔋 Recharge en combat en récoltant l’énergie spatiale. Charge à 100% pour presser <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">ESPACE</span> ou <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">CLIC</span>.
               </div>
 
-              {/* Individual Ship Upgrades (Lv1: 10k +20%, Lv2: 15k +25%, Lv3: 20k Bouclier, Lv4: 25k Anti-Balles, Lv5: 30k Talent 30s) */}
+              {/* Individual Ship Upgrades (Lv1: 10k +20%, Lv2: 15k +25%, Lv3: 20k Bouclier, Lv4: 25k Anti-Balles, Lv5: 30k Talent 30s, Lv6: 35k +20%) */}
               {unlockedShipsIds.includes(activeShip.id) && (() => {
                 const currentShipLvl = shipUpgrades?.[activeShip.id] || 0;
                 const nextShipCost =
@@ -501,6 +554,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   : currentShipLvl === 2 ? 20000
                   : currentShipLvl === 3 ? 25000
                   : currentShipLvl === 4 ? 30000
+                  : currentShipLvl === 5 ? 35000
                   : 0;
                 const nextPerkLabel = currentShipLvl === 0
                   ? 'Lv1 : +20% Résistance'
@@ -512,21 +566,23 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                         ? 'Lv4 : Talent Anti-Balles'
                         : currentShipLvl === 4
                           ? 'Lv5 : Talent 30s'
-                          : 'MAX';
-                const canAffordShipUpgrade = currentShipLvl < 5 && totalGems >= nextShipCost;
+                          : currentShipLvl === 5
+                            ? 'Lv6 : +20% Résistance'
+                            : 'MAX';
+                const canAffordShipUpgrade = currentShipLvl < 6 && totalGems >= nextShipCost;
 
                 return (
                   <div className="mt-2.5 pt-2.5 border-t border-slate-800 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-orbitron font-black text-amber-400 uppercase tracking-wider flex items-center gap-1">
                         <Shield className="w-3 h-3 text-amber-400" />
-                        Amélioration Vaisseau (Lv {currentShipLvl}/5)
+                        Amélioration Vaisseau (Lv {currentShipLvl}/6)
                       </span>
                       <div className="flex items-center gap-1">
-                        {[1, 2, 3, 4, 5].map((step) => (
+                        {[1, 2, 3, 4, 5, 6].map((step) => (
                           <div
                             key={step}
-                            className={`w-3 h-1.5 rounded-full transition-all ${
+                            className={`w-2.5 h-1.5 rounded-full transition-all ${
                               step <= currentShipLvl
                                 ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]'
                                 : 'bg-slate-800'
@@ -549,12 +605,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 4 ? 'bg-pink-950/50 border-pink-400/50 text-pink-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
                         Lv4: Anti-Balles
                       </div>
-                      <div className={`col-span-2 px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 5 ? 'bg-amber-950/50 border-amber-400/50 text-amber-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
-                        Lv5: Talent Spécial 30s
+                      <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 5 ? 'bg-amber-950/50 border-amber-400/50 text-amber-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
+                        Lv5: Talent 30s
+                      </div>
+                      <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 6 ? 'bg-emerald-950/50 border-emerald-400/50 text-emerald-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
+                        Lv6: +20% Rés.
                       </div>
                     </div>
 
-                    {currentShipLvl < 5 ? (
+                    {currentShipLvl < 6 ? (
                       <button
                         onClick={() => onUpgradeShip(activeShip.id)}
                         disabled={!canAffordShipUpgrade}
@@ -572,7 +631,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       </button>
                     ) : (
                       <div className="w-full py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 font-orbitron font-black text-[9.5px] text-center uppercase tracking-widest">
-                        Vaisseau Max (+45% Rés., Bouclier, Anti-Balles & 30s)
+                        Vaisseau Max (+65% Rés., Bouclier, Anti-Balles & 30s)
                       </div>
                     )}
                   </div>
@@ -766,6 +825,149 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     })()}
                   </div>
                   )}
+
+                  {/* SUPER POWER-UP SLOT (unlocks sequentially once all classic power-ups are maxed) */}
+                  {(() => {
+                    const sMeta = superPowerupMeta[p.id];
+                    if (sMeta.comingSoon) {
+                      return (
+                        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 bg-slate-950/40 px-2.5 py-2 rounded-xl border border-slate-800/60">
+                          <div className="flex flex-col">
+                            <span className="text-[9.5px] font-orbitron font-black text-slate-400 flex items-center gap-1">
+                              <Sparkles className="w-3 h-3 text-slate-500" />
+                              {sMeta.title}
+                            </span>
+                            <span className="text-[8.5px] text-slate-500 font-semibold">Super Power-Up</span>
+                          </div>
+                          <span className="text-[9px] font-orbitron font-bold uppercase tracking-wider px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-500">
+                            Coming Soon...
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    const isSuperOwned = superPowerups.includes(p.id);
+                    const isSuperActive = isSuperOwned && activeSuperPowerups.includes(p.id);
+                    const superIdx = superBuyOrder.indexOf(p.id);
+                    const prevSuperId = superIdx > 0 ? superBuyOrder[superIdx - 1] : null;
+                    const isPrevSuperOwned = superIdx === 0 || superBuyOrder.slice(0, superIdx).every((prevId) => superPowerups.includes(prevId));
+                    const canBuySuper = areAllClassicPowerupsMaxed && !isSuperOwned && isPrevSuperOwned && typeof sMeta.cost === 'number' && totalGems >= sMeta.cost;
+
+                    if (isSuperOwned) {
+                      return (
+                        <div
+                          className={`pt-2 border-t flex flex-col gap-2 px-2.5 py-2 rounded-xl border transition-all ${
+                            isSuperActive
+                              ? 'border-amber-400/45 bg-gradient-to-r from-amber-950/45 to-fuchsia-950/30'
+                              : 'border-cyan-500/35 bg-slate-950/70'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col">
+                              <span
+                                className={`text-[9.5px] font-orbitron font-black flex items-center gap-1 ${
+                                  isSuperActive ? 'text-amber-300' : 'text-cyan-300'
+                                }`}
+                              >
+                                <Sparkles className={`w-3 h-3 ${isSuperActive ? 'text-amber-400' : 'text-cyan-400'}`} />
+                                {sMeta.title}
+                              </span>
+                              <span className="text-[8.5px] text-slate-300/90 font-medium">
+                                {isSuperActive ? sMeta.desc : `Version classique active : ${p.desc}`}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5 bg-slate-950/80 p-1 rounded-lg border border-slate-800/90">
+                            <button
+                              type="button"
+                              onClick={() => onToggleSuperPowerup(p.id, false)}
+                              className={`py-1 px-2 rounded-md font-orbitron font-black text-[8.5px] uppercase tracking-wider transition-all cursor-pointer ${
+                                !isSuperActive
+                                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50 shadow-[0_0_8px_rgba(34,211,238,0.2)]'
+                                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                              }`}
+                            >
+                              Classique {!isSuperActive ? '• Actif' : ''}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onToggleSuperPowerup(p.id, true)}
+                              className={`py-1 px-2 rounded-md font-orbitron font-black text-[8.5px] uppercase tracking-wider transition-all cursor-pointer ${
+                                isSuperActive
+                                  ? 'bg-amber-500/25 text-amber-200 border border-amber-400/50 shadow-[0_0_8px_rgba(251,191,36,0.2)]'
+                                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                              }`}
+                            >
+                              Super {isSuperActive ? '• Actif' : ''}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    if (!isPowerupUnlocked || !areAllClassicPowerupsMaxed) {
+                      return (
+                        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 bg-slate-950/45 px-2.5 py-2 rounded-xl border border-slate-800/60">
+                          <div className="flex flex-col">
+                            <span className="text-[9px] font-orbitron font-bold text-slate-400">
+                              🔒 {sMeta.title}
+                            </span>
+                            <span className="text-[8px] text-slate-500 font-medium">
+                              Requiert tous les power-ups initiaux au max complet
+                            </span>
+                          </div>
+                          <span className="text-[8.5px] font-orbitron font-bold text-slate-500 flex items-center gap-0.5 shrink-0">
+                            <Gem className="w-2.5 h-2.5 text-emerald-500/60" />
+                            {sMeta.cost?.toLocaleString()}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    if (!isPrevSuperOwned) {
+                      return (
+                        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 bg-slate-950/50 px-2.5 py-2 rounded-xl border border-slate-800/70">
+                          <div className="flex flex-col">
+                            <span className="text-[9px] font-orbitron font-bold text-slate-400">
+                              🔒 {sMeta.title}
+                            </span>
+                            <span className="text-[8px] text-slate-500 font-medium">
+                              Achetez d’abord : {prevSuperId ? superPowerupMeta[prevSuperId].title : ''}
+                            </span>
+                          </div>
+                          <span className="text-[8.5px] font-orbitron font-bold text-slate-500 flex items-center gap-0.5 shrink-0">
+                            <Gem className="w-2.5 h-2.5 text-emerald-500/60" />
+                            {sMeta.cost?.toLocaleString()}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="pt-2 border-t border-amber-500/20 flex items-center justify-between gap-2 bg-amber-950/20 px-2.5 py-2 rounded-xl border border-amber-500/30">
+                        <div className="flex flex-col">
+                          <span className="text-[9.5px] font-orbitron font-black text-amber-300 flex items-center gap-1">
+                            <Sparkles className="w-3 h-3 text-amber-400" />
+                            {sMeta.title}
+                          </span>
+                          <span className="text-[8px] text-slate-300 font-medium">{sMeta.desc}</span>
+                        </div>
+                        <button
+                          onClick={() => onBuySuperPowerup(p.id)}
+                          disabled={!canBuySuper}
+                          className={`px-2.5 py-1.5 rounded-lg font-orbitron font-black text-[9.5px] flex items-center gap-1 border transition-all shrink-0 ${
+                            canBuySuper
+                              ? 'bg-gradient-to-r from-amber-500/30 to-yellow-500/30 hover:from-amber-500/50 hover:to-yellow-500/50 text-amber-200 border-amber-400/60 cursor-pointer shadow-[0_0_10px_rgba(251,191,36,0.2)]'
+                              : 'bg-slate-900 text-slate-500 border-slate-800 cursor-not-allowed'
+                          }`}
+                        >
+                          <Gem className="w-3 h-3 text-emerald-400" />
+                          {sMeta.cost?.toLocaleString()}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

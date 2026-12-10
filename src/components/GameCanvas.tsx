@@ -19,6 +19,7 @@ interface Laser {
   damage: number;
   isLightning?: boolean;
   isTalent?: boolean;
+  isDestructor?: boolean;
 }
 
 interface SpaceMine {
@@ -77,6 +78,7 @@ interface GameCanvasProps {
   activeShip: Ship;
   upgrades: UpgradesState;
   unlockedPowerups?: PowerUpType[];
+  superPowerups?: PowerUpType[];
   shipUpgradeLevel?: number;
   onGameOver: (score: number, gems: number) => void;
   onUpdateStats: (score: number, gems: number, integrity: number) => void;
@@ -89,6 +91,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   activeShip,
   upgrades,
   unlockedPowerups = ['shield'],
+  superPowerups = [],
   shipUpgradeLevel = 0,
   onGameOver,
   onUpdateStats,
@@ -102,6 +105,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const activeShipRef = useRef(activeShip);
   const upgradesRef = useRef(upgrades);
   const unlockedPowerupsRef = useRef<PowerUpType[]>(unlockedPowerups);
+  const superPowerupsRef = useRef<PowerUpType[]>(superPowerups);
   const shipUpgradeLevelRef = useRef<number>(shipUpgradeLevel);
   const onGameOverRef = useRef(onGameOver);
   const onUpdateStatsRef = useRef(onUpdateStats);
@@ -150,6 +154,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const powerupMagnet = useRef(0);
   const powerupSlowMo = useRef(0);
   const powerupShoot = useRef(0);
+  const powerupShootTotalRef = useRef(0);
   const bombCooldown = useRef(0);
   const mineCooldown = useRef(0);
   const lastTouchTime = useRef(0);
@@ -188,6 +193,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       powerupMagnet.current = 0;
       powerupSlowMo.current = 0;
       powerupShoot.current = 0;
+      powerupShootTotalRef.current = 0;
       bombCooldown.current = 0;
       mineCooldown.current = 0;
       lastShipBombTapRef.current = 0;
@@ -210,6 +216,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       lastGemSpawnTime.current = 0;
       upgradesRef.current = upgrades;
       unlockedPowerupsRef.current = unlockedPowerups;
+      superPowerupsRef.current = superPowerups;
       shipUpgradeLevelRef.current = shipUpgradeLevel;
       const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot', 'bomb', 'mine'];
       powerupTypes.forEach((t, idx) => {
@@ -255,6 +262,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     unlockedPowerupsRef.current = unlockedPowerups;
   }, [unlockedPowerups]);
+
+  useEffect(() => {
+    superPowerupsRef.current = superPowerups;
+  }, [superPowerups]);
 
   useEffect(() => {
     shipUpgradeLevelRef.current = shipUpgradeLevel;
@@ -1496,29 +1507,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const px = shipPos.current.x;
             const py = shipPos.current.y;
             const shootWeaponLvl = upgradesRef.current.shoot?.power || 1;
-            const activeLaserDmg = getShootDamage();
-            const shipLaserColor = activeShipRef.current?.color || '#ef4444';
+            const isSuperDestructor =
+              superPowerupsRef.current.includes('shoot') &&
+              powerupShootTotalRef.current > 0 &&
+              powerupShoot.current > powerupShootTotalRef.current / 2;
+            const activeLaserDmg = getShootDamage() * (isSuperDestructor ? 3 : 1);
+            const shipLaserColor = isSuperDestructor ? '#facc15' : (activeShipRef.current?.color || '#ef4444');
+            const extraRad = isSuperDestructor ? 2 : 0;
 
             if (shootWeaponLvl < 3) {
               // Level 1-2 fires a fast dual straight parallel bullet
               lasers.current.push(
-                { id: Math.random().toString(), x: px - 6, y: py - 18, vx: 0, vy: -12, color: shipLaserColor, radius: 4, damage: activeLaserDmg },
-                { id: Math.random().toString(), x: px + 6, y: py - 18, vx: 0, vy: -12, color: shipLaserColor, radius: 4, damage: activeLaserDmg }
+                { id: Math.random().toString(), x: px - 6, y: py - 18, vx: 0, vy: -12, color: shipLaserColor, radius: 4 + extraRad, damage: activeLaserDmg, isDestructor: isSuperDestructor },
+                { id: Math.random().toString(), x: px + 6, y: py - 18, vx: 0, vy: -12, color: shipLaserColor, radius: 4 + extraRad, damage: activeLaserDmg, isDestructor: isSuperDestructor }
               );
             } else if (shootWeaponLvl < 5) {
               // Level 3-4 fires triple spread lasers
               lasers.current.push(
-                { id: Math.random().toString(), x: px - 8, y: py - 16, vx: -1.0, vy: -12, color: shipLaserColor, radius: 4.5, damage: activeLaserDmg * 1.1 },
-                { id: Math.random().toString(), x: px, y: py - 20, vx: 0, vy: -12.5, color: shipLaserColor, radius: 4.5, damage: activeLaserDmg * 1.1 },
-                { id: Math.random().toString(), x: px + 8, y: py - 16, vx: 1.0, vy: -12, color: shipLaserColor, radius: 4.5, damage: activeLaserDmg * 1.1 }
+                { id: Math.random().toString(), x: px - 8, y: py - 16, vx: -1.0, vy: -12, color: shipLaserColor, radius: 4.5 + extraRad, damage: activeLaserDmg * 1.1, isDestructor: isSuperDestructor },
+                { id: Math.random().toString(), x: px, y: py - 20, vx: 0, vy: -12.5, color: shipLaserColor, radius: 4.5 + extraRad, damage: activeLaserDmg * 1.1, isDestructor: isSuperDestructor },
+                { id: Math.random().toString(), x: px + 8, y: py - 16, vx: 1.0, vy: -12, color: shipLaserColor, radius: 4.5 + extraRad, damage: activeLaserDmg * 1.1, isDestructor: isSuperDestructor }
               );
             } else {
               // Level 5 (MAX) fires a heavy energy spread
               lasers.current.push(
-                { id: Math.random().toString(), x: px - 12, y: py - 14, vx: -2.0, vy: -12, color: shipLaserColor, radius: 5, damage: activeLaserDmg },
-                { id: Math.random().toString(), x: px - 4, y: py - 20, vx: -0.4, vy: -13, color: shipLaserColor, radius: 5.5, damage: activeLaserDmg * 1.3 },
-                { id: Math.random().toString(), x: px + 4, y: py - 20, vx: 0.4, vy: -13, color: shipLaserColor, radius: 5.5, damage: activeLaserDmg * 1.3 },
-                { id: Math.random().toString(), x: px + 12, y: py - 14, vx: 2.0, vy: -12, color: shipLaserColor, radius: 5, damage: activeLaserDmg }
+                { id: Math.random().toString(), x: px - 12, y: py - 14, vx: -2.0, vy: -12, color: shipLaserColor, radius: 5 + extraRad, damage: activeLaserDmg, isDestructor: isSuperDestructor },
+                { id: Math.random().toString(), x: px - 4, y: py - 20, vx: -0.4, vy: -13, color: shipLaserColor, radius: 5.5 + extraRad, damage: activeLaserDmg * 1.3, isDestructor: isSuperDestructor },
+                { id: Math.random().toString(), x: px + 4, y: py - 20, vx: 0.4, vy: -13, color: shipLaserColor, radius: 5.5 + extraRad, damage: activeLaserDmg * 1.3, isDestructor: isSuperDestructor },
+                { id: Math.random().toString(), x: px + 12, y: py - 14, vx: 2.0, vy: -12, color: shipLaserColor, radius: 5 + extraRad, damage: activeLaserDmg, isDestructor: isSuperDestructor }
               );
             }
           }
@@ -1656,8 +1672,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const normalCrashRadius = hazard.radius + 15;
 
           if (distance < normalCrashRadius) {
-            const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.55 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.80 : 1.0;
+            const shipLvl = shipUpgradeLevelRef.current || 0;
+            const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
+            const resistanceMult = shipLvl >= 6 ? 0.35 : shipLvl >= 2 ? 0.55 : shipLvl >= 1 ? 0.80 : 1.0;
 
             if (isTalentShield) {
               playSound('hit');
@@ -1674,8 +1691,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 });
               }
             } else if (powerupShield.current > 0) {
-              const loss = getShieldResistanceDurationDecrease();
-              powerupShield.current -= loss;
+              const hasSuperShield = superPowerupsRef.current.includes('shield');
+              if (!hasSuperShield) {
+                const loss = getShieldResistanceDurationDecrease();
+                powerupShield.current -= loss;
+              }
               if (powerupShield.current <= 0) {
                 powerupShield.current = 0; // Shield breaks
                 playSound('shield_break');
@@ -1799,8 +1819,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       gems.current = gems.current.filter((gem) => {
         const slowCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
 
-        // MAGNET PHYSICS ATTRACTION
-        if (isPlayingRef.current && powerupMagnet.current > 0) {
+        // MAGNET PHYSICS ATTRACTION (Classic Magnet attracts emeralds; Super Magnet attracts power-ups ONLY)
+        if (isPlayingRef.current && powerupMagnet.current > 0 && !superPowerupsRef.current.includes('magnet')) {
           const dx = shipPos.current.x - gem.x;
           const dy = shipPos.current.y - gem.y;
           const distance = Math.sqrt(dx * dx + dy * dy);
@@ -1905,7 +1925,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // C. MOVEMENT & COLLECT OF POWERUPS
       powerups.current = powerups.current.filter((pow) => {
         const slowCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
-        pow.y += pow.speed * slowCoeff * (deltaTime / 12);
+        if (isPlayingRef.current && powerupMagnet.current > 0 && superPowerupsRef.current.includes('magnet')) {
+          const mdx = shipPos.current.x - pow.x;
+          const mdy = shipPos.current.y - pow.y;
+          const mDist = Math.sqrt(mdx * mdx + mdy * mdy);
+          const mRadius = getMagnetRadius();
+          if (mDist > 1 && mDist < mRadius) {
+            const pullForce = 7.8;
+            pow.x += (mdx / mDist) * pullForce * (deltaTime / 12);
+            pow.y += (mdy / mDist) * pullForce * (deltaTime / 12);
+          } else {
+            pow.y += pow.speed * slowCoeff * (deltaTime / 12);
+          }
+        } else {
+          pow.y += pow.speed * slowCoeff * (deltaTime / 12);
+        }
 
         // Draw animated power-up emojis based on selection options
         ctx.save();
@@ -1942,22 +1976,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             if (pow.type === 'shield') {
               powerupShield.current = earnedMs;
-              powerupText = `BOUCLIER ${(earnedMs / 1000).toFixed(1)}s`;
+              powerupText = superPowerupsRef.current.includes('shield')
+                ? `SUPER BOUCLIER ${(earnedMs / 1000).toFixed(1)}s`
+                : `BOUCLIER ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'magnet') {
               powerupMagnet.current = earnedMs;
-              powerupText = `AIMANT ${(earnedMs / 1000).toFixed(1)}s`;
+              powerupText = superPowerupsRef.current.includes('magnet')
+                ? `AIMANT POWER-UP ${(earnedMs / 1000).toFixed(1)}s`
+                : `AIMANT ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'slowmo') {
               powerupSlowMo.current = earnedMs;
               powerupText = `RALENTI ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'shoot') {
               powerupShoot.current = earnedMs;
+              powerupShootTotalRef.current = earnedMs;
               lastShootTime.current = 0; // Trigger auto fire sequence immediately
-              powerupText = `LASERS ${(earnedMs / 1000).toFixed(1)}s`;
+              powerupText = superPowerupsRef.current.includes('shoot')
+                ? `SUPER LASERS ${(earnedMs / 1000).toFixed(1)}s`
+                : `LASERS ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'repair') {
-              // Blindage+: repairs a percentage immediately
-              const heal = getRepairHealPercentage();
-              integrity.current = Math.min(100, integrity.current + heal);
-              powerupText = `SOIN +${heal} PV`;
+              if (superPowerupsRef.current.includes('repair')) {
+                integrity.current = 100;
+                powerupText = 'SOIN COMPLET 100% 🩹';
+              } else {
+                const heal = getRepairHealPercentage();
+                integrity.current = Math.min(100, integrity.current + heal);
+                powerupText = `SOIN +${heal} PV`;
+              }
             } else if (pow.type === 'bomb') {
               if (bombCooldown.current > 0) {
                 bombCooldown.current = 0;
@@ -2257,8 +2302,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const contactRadius = enemy.isMegaBoss ? 90 : (enemy.isBoss ? 45 : 28);
 
           if (distance < contactRadius) {
-            const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.55 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.80 : 1.0;
+            const shipLvl = shipUpgradeLevelRef.current || 0;
+            const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
+            const resistanceMult = shipLvl >= 6 ? 0.35 : shipLvl >= 2 ? 0.55 : shipLvl >= 1 ? 0.80 : 1.0;
 
             if (isTalentShield) {
               playSound('hit');
@@ -2275,8 +2321,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 });
               }
             } else if (powerupShield.current > 0) {
-              const loss = getShieldResistanceDurationDecrease();
-              powerupShield.current -= loss;
+              const hasSuperShield = superPowerupsRef.current.includes('shield');
+              if (!hasSuperShield) {
+                const loss = getShieldResistanceDurationDecrease();
+                powerupShield.current -= loss;
+              }
               
               if (powerupShield.current <= 0) {
                 powerupShield.current = 0;
@@ -2364,8 +2413,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const distance = Math.sqrt(dx * dx + dy * dy);
 
           if (distance < bul.radius + 15) {
-            const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.55 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.80 : 1.0;
+            const shipLvl = shipUpgradeLevelRef.current || 0;
+            const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
+            const resistanceMult = shipLvl >= 6 ? 0.35 : shipLvl >= 2 ? 0.55 : shipLvl >= 1 ? 0.80 : 1.0;
 
             if (isTalentShield) {
               playSound('hit');
@@ -2383,8 +2433,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             } else if (powerupShield.current > 0) {
               // Shield takes impact with absolutely zero structural hull damage!
-              const loss = getShieldResistanceDurationDecrease() / 3;
-              powerupShield.current -= loss;
+              const hasSuperShield = superPowerupsRef.current.includes('shield');
+              if (!hasSuperShield) {
+                const loss = getShieldResistanceDurationDecrease() / 3;
+                powerupShield.current -= loss;
+              }
               
               if (powerupShield.current <= 0) {
                 powerupShield.current = 0;
@@ -2491,8 +2544,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const dist = Math.sqrt(ldx * ldx + ldy * ldy);
 
           if (dist < haz.radius + laser.radius + 6) {
-            // Impact!
-            haz.hp -= laser.damage;
+            // Impact! (Super Destructor destroys hazards immediately)
+            haz.hp = laser.isDestructor ? 0 : haz.hp - laser.damage;
             playSound('collect'); // impact sound
 
             // Tiny sparkles
@@ -2558,7 +2611,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const limit = en.isMegaBoss ? 80 : (en.isBoss ? 40 : 18);
 
           if (dist < limit) {
-            en.hp -= laser.damage;
+            if (laser.isDestructor) {
+              en.hp = en.isBoss ? en.hp - Math.max(laser.damage, 160) : 0;
+            } else {
+              en.hp -= laser.damage;
+            }
             playSound('collect');
 
             // Hit sparks
@@ -2699,25 +2756,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (detonated) {
           playSound('shield_break');
           const mineDmgLvl = upgradesRef.current?.mine?.damage || 1;
-          const blastRadius = 62;
-          const blastDamage = 95 + (mineDmgLvl - 1) * 70;
+          const hasSuperMine = superPowerupsRef.current.includes('mine');
+          const blastRadius = hasSuperMine ? 165 : 62;
+          const blastDamage = (95 + (mineDmgLvl - 1) * 70) * (hasSuperMine ? 2.5 : 1);
 
           bombWaves.current.push({
             x: mine.x,
             y: mine.y,
             radius: 8,
             maxRadius: blastRadius,
-            alpha: 0.9,
-            color: '#facc15',
+            alpha: 0.95,
+            color: hasSuperMine ? '#fb923c' : '#facc15',
           });
 
-          for (let p = 0; p < 20; p++) {
+          const minePartCount = hasSuperMine ? 36 : 20;
+          for (let p = 0; p < minePartCount; p++) {
             particles.current.push({
               x: mine.x,
               y: mine.y,
-              vx: Math.random() * 9 - 4.5,
-              vy: Math.random() * 9 - 4.5,
-              radius: Math.random() * 3.5 + 1.2,
+              vx: Math.random() * (hasSuperMine ? 13 : 9) - (hasSuperMine ? 6.5 : 4.5),
+              vy: Math.random() * (hasSuperMine ? 13 : 9) - (hasSuperMine ? 6.5 : 4.5),
+              radius: Math.random() * (hasSuperMine ? 4.5 : 3.5) + 1.2,
               color: Math.random() < 0.5 ? '#facc15' : '#fb923c',
               alpha: 1.0,
               decay: 0.04,
@@ -2872,17 +2931,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Render solid powerup shield bubble if shield is active
         if (powerupShield.current > 0) {
+          const isSuperShieldActive = superPowerupsRef.current.includes('shield');
           ctx.save();
           ctx.translate(shipPos.current.x, shipPos.current.y);
-          ctx.strokeStyle = '#22d3ee';
-          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = isSuperShieldActive ? '#fbbf24' : '#22d3ee';
+          ctx.lineWidth = isSuperShieldActive ? 3.0 : 2.4;
           
           ctx.beginPath();
           ctx.arc(0, 0, 27, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.fillStyle = 'rgba(34, 211, 238, 0.12)';
+          ctx.fillStyle = isSuperShieldActive ? 'rgba(251, 191, 36, 0.14)' : 'rgba(34, 211, 238, 0.12)';
           ctx.fill();
+
+          if (isSuperShieldActive) {
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(0, 0, 31, 0, Math.PI * 2);
+            ctx.stroke();
+          }
           ctx.restore();
         }
 
