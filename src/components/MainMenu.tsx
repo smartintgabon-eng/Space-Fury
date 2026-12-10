@@ -214,18 +214,19 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   ];
 
   const getTalentFullDesc = (ship: Ship) => {
+    const tSec = (shipUpgrades?.[ship.id] || 0) >= 5 ? 30 : 20;
     switch (ship.id) {
-      case 'neon-cyan': return "Surcharge continue de mono-lasers cyan ultra épais et de force colossale (dure 20s, recharge 10s).";
-      case 'neon-pink': return "Double-tir continu rose azimuté rapide et ultra-destructeur (dure 20s, recharge 12s).";
-      case 'neon-gold': return "Sacré Tir : 3 rangées continues d'ondes de choc dorées dévastatrices (dure 20s, recharge 14s).";
-      case 'pinkie-jet': return "Pinkie Jet : 3 rafales continues roses à haute énergie (dure 20s, recharge 15s).";
-      case 'phoenix-vert': return "Phoenix Vert : 4 rangées continues de projectiles plasma haute température (dure 20s, recharge 15s).";
-      case 'eclair-diamant': return "Tir quadruple : 4 rangées continues d'éclairs azurs transperçant les obstacles (dure 20s, recharge 15s).";
-      case 'orion-jet': return "Orion Jet : Tir triple incendiaire à cadence ultra-rapide destructrice (dure 20s, recharge 17s).";
-      case 'faucon-4': return "Faucon 4 : 4 rangées continues de projectiles blancs lourds infligeant d'immenses vagues de dégâts (dure 20s, recharge 18s).";
-      case 'split-fire': return "Split Fire : Tir triple sur-cadencé associant FORCE de choc et cadence d'énergie (dure 20s, recharge 20s).";
-      case 'fire-light': return "Fire Light : 4 rafales continues de feu rouge vif dévastatrices (dure 20s, recharge 20s).";
-      default: return 'Active une arme continue dévastatrice d’une durée de 20 sec.';
+      case 'neon-cyan': return `Surcharge continue de mono-lasers cyan ultra épais et de force colossale (dure ${tSec}s, recharge 10s).`;
+      case 'neon-pink': return `Double-tir continu rose azimuté rapide et ultra-destructeur (dure ${tSec}s, recharge 12s).`;
+      case 'neon-gold': return `Sacré Tir : 3 rangées continues d'ondes de choc dorées dévastatrices (dure ${tSec}s, recharge 14s).`;
+      case 'pinkie-jet': return `Pinkie Jet : 3 rafales continues roses à haute énergie (dure ${tSec}s, recharge 15s).`;
+      case 'phoenix-vert': return `Phoenix Vert : 4 rangées continues de projectiles plasma haute température (dure ${tSec}s, recharge 15s).`;
+      case 'eclair-diamant': return `Tir quadruple : 4 rangées continues d'éclairs azurs transperçant les obstacles (dure ${tSec}s, recharge 15s).`;
+      case 'orion-jet': return `Orion Jet : Tir triple incendiaire à cadence ultra-rapide destructrice (dure ${tSec}s, recharge 17s).`;
+      case 'faucon-4': return `Faucon 4 : 4 rangées continues de projectiles blancs lourds infligeant d'immenses vagues de dégâts (dure ${tSec}s, recharge 18s).`;
+      case 'split-fire': return `Split Fire : Tir triple sur-cadencé associant FORCE de choc et cadence d'énergie (dure ${tSec}s, recharge 20s).`;
+      case 'fire-light': return `Fire Light : 4 rafales continues de feu rouge vif dévastatrices (dure ${tSec}s, recharge 20s).`;
+      default: return `Active une arme continue dévastatrice d’une durée de ${tSec} sec.`;
     }
   };
 
@@ -491,38 +492,41 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 🔋 Recharge en combat en récoltant l’énergie spatiale. Charge à 100% pour presser <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">ESPACE</span> ou <span className="bg-slate-800 text-white rounded px-1 not-italic font-bold">CLIC</span>.
               </div>
 
-              {/* Individual Ship Upgrades (Lv1: 2000 +5%, Lv2: 5000 +5%, Lv3: 10000 Bouclier Talent, Lv4: 15000 Anti-Balles) */}
+              {/* Individual Ship Upgrades (Lv1: 10k +20%, Lv2: 15k +25%, Lv3: 20k Bouclier, Lv4: 25k Anti-Balles, Lv5: 30k Talent 30s) */}
               {unlockedShipsIds.includes(activeShip.id) && (() => {
                 const currentShipLvl = shipUpgrades?.[activeShip.id] || 0;
                 const nextShipCost =
-                  currentShipLvl === 0 ? 2000
-                  : currentShipLvl === 1 ? 5000
-                  : currentShipLvl === 2 ? 10000
-                  : currentShipLvl === 3 ? 15000
+                  currentShipLvl === 0 ? 10000
+                  : currentShipLvl === 1 ? 15000
+                  : currentShipLvl === 2 ? 20000
+                  : currentShipLvl === 3 ? 25000
+                  : currentShipLvl === 4 ? 30000
                   : 0;
                 const nextPerkLabel = currentShipLvl === 0
-                  ? 'Lv1 : +5% Résistance'
+                  ? 'Lv1 : +20% Résistance'
                   : currentShipLvl === 1
-                    ? 'Lv2 : +5% Résistance'
+                    ? 'Lv2 : +25% Résistance'
                     : currentShipLvl === 2
                       ? 'Lv3 : Bouclier Talent'
                       : currentShipLvl === 3
                         ? 'Lv4 : Talent Anti-Balles'
-                        : 'MAX';
-                const canAffordShipUpgrade = currentShipLvl < 4 && totalGems >= nextShipCost;
+                        : currentShipLvl === 4
+                          ? 'Lv5 : Talent 30s'
+                          : 'MAX';
+                const canAffordShipUpgrade = currentShipLvl < 5 && totalGems >= nextShipCost;
 
                 return (
                   <div className="mt-2.5 pt-2.5 border-t border-slate-800 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-orbitron font-black text-amber-400 uppercase tracking-wider flex items-center gap-1">
                         <Shield className="w-3 h-3 text-amber-400" />
-                        Amélioration Vaisseau (Lv {currentShipLvl}/4)
+                        Amélioration Vaisseau (Lv {currentShipLvl}/5)
                       </span>
                       <div className="flex items-center gap-1">
-                        {[1, 2, 3, 4].map((step) => (
+                        {[1, 2, 3, 4, 5].map((step) => (
                           <div
                             key={step}
-                            className={`w-3.5 h-1.5 rounded-full transition-all ${
+                            className={`w-3 h-1.5 rounded-full transition-all ${
                               step <= currentShipLvl
                                 ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]'
                                 : 'bg-slate-800'
@@ -534,10 +538,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
                     <div className="grid grid-cols-2 gap-1 text-[8.5px]">
                       <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 1 ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
-                        Lv1: +5% Rés.
+                        Lv1: +20% Rés.
                       </div>
                       <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 2 ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
-                        Lv2: +5% Rés.
+                        Lv2: +25% Rés.
                       </div>
                       <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 3 ? 'bg-cyan-950/50 border-cyan-400/50 text-cyan-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
                         Lv3: Bouclier Talent
@@ -545,9 +549,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       <div className={`px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 4 ? 'bg-pink-950/50 border-pink-400/50 text-pink-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
                         Lv4: Anti-Balles
                       </div>
+                      <div className={`col-span-2 px-1.5 py-1 rounded-lg border text-center font-bold ${currentShipLvl >= 5 ? 'bg-amber-950/50 border-amber-400/50 text-amber-300' : 'bg-slate-950/60 border-slate-800 text-slate-500'}`}>
+                        Lv5: Talent Spécial 30s
+                      </div>
                     </div>
 
-                    {currentShipLvl < 4 ? (
+                    {currentShipLvl < 5 ? (
                       <button
                         onClick={() => onUpgradeShip(activeShip.id)}
                         disabled={!canAffordShipUpgrade}
@@ -565,7 +572,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       </button>
                     ) : (
                       <div className="w-full py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 font-orbitron font-black text-[9.5px] text-center uppercase tracking-widest">
-                        Vaisseau Max (+10% Rés., Bouclier & Anti-Balles)
+                        Vaisseau Max (+45% Rés., Bouclier, Anti-Balles & 30s)
                       </div>
                     )}
                   </div>

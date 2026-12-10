@@ -95,8 +95,16 @@ export default function App() {
     }
   });
 
+  const SHIP_UPGRADES_MIGRATION_KEY = 'spacefury_ship_upgrades_reset_v5';
+
   const [shipUpgrades, setShipUpgrades] = useState<Record<string, number>>(() => {
     try {
+      const migrated = localStorage.getItem(SHIP_UPGRADES_MIGRATION_KEY);
+      if (!migrated) {
+        localStorage.setItem('spacefury_ship_upgrades', JSON.stringify({}));
+        localStorage.setItem(SHIP_UPGRADES_MIGRATION_KEY, '1');
+        return {};
+      }
       const saved = localStorage.getItem('spacefury_ship_upgrades');
       return saved ? JSON.parse(saved) : {};
     } catch {
@@ -150,7 +158,14 @@ export default function App() {
           ? (data.unlockedPowerups.includes('shield') ? data.unlockedPowerups : ['shield', ...data.unlockedPowerups])
           : DEFAULT_UNLOCKED_POWERUPS;
         setUnlockedPowerups(accPowerups);
-        setShipUpgrades(data.shipUpgrades ?? {});
+        const migratedShipUpgs = data.shipUpgradesV5Reset ? (data.shipUpgrades ?? {}) : {};
+        setShipUpgrades(migratedShipUpgs);
+        if (!data.shipUpgradesV5Reset) {
+          localStorage.setItem(
+            `spacefury_account_${name}`,
+            JSON.stringify({ ...data, shipUpgrades: {}, shipUpgradesV5Reset: true })
+          );
+        }
         setUsedPromoCodes(data.usedPromoCodes ?? []);
       } else {
         // First login: save current progression under this brand new account name!
@@ -191,7 +206,8 @@ export default function App() {
         upgrades: upg,
         usedPromoCodes: promoCodes,
         unlockedPowerups: powerupsUnlocked,
-        shipUpgrades: shipUpgs
+        shipUpgrades: shipUpgs,
+        shipUpgradesV5Reset: true
       };
       localStorage.setItem(`spacefury_account_${name}`, JSON.stringify(data));
     }
@@ -226,6 +242,7 @@ export default function App() {
         upgrades: DEFAULT_UPGRADES,
         unlockedPowerups: DEFAULT_UNLOCKED_POWERUPS,
         shipUpgrades: {},
+        shipUpgradesV5Reset: true,
         usedPromoCodes: []
       };
       localStorage.setItem(`spacefury_account_${username}`, JSON.stringify(data));
@@ -324,11 +341,16 @@ export default function App() {
     }
   };
 
-  // Handle Individual Ship Upgrade (Lv1: 2000, Lv2: 5000, Lv3: 10000, Lv4: 15000)
+  // Handle Individual Ship Upgrade (Lv1: 10000, Lv2: 15000, Lv3: 20000, Lv4: 25000, Lv5: 30000)
   const handleUpgradeShip = (shipId: string) => {
     const currentLvl = shipUpgrades[shipId] || 0;
-    if (currentLvl >= 4 || !unlockedShipsIds.includes(shipId)) return;
-    const cost = currentLvl === 0 ? 2000 : currentLvl === 1 ? 5000 : currentLvl === 2 ? 10000 : 15000;
+    if (currentLvl >= 5 || !unlockedShipsIds.includes(shipId)) return;
+    const cost =
+      currentLvl === 0 ? 10000
+      : currentLvl === 1 ? 15000
+      : currentLvl === 2 ? 20000
+      : currentLvl === 3 ? 25000
+      : 30000;
     if (totalGems >= cost) {
       const newGemsVal = totalGems - cost;
       const updatedShipUpgrades = {

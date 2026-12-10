@@ -684,8 +684,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     talentCharge.current = 0;
     playSound('powerup');
     
-    // Set active continuous talent mode to 20 seconds!
-    activeTalentTimer.current = 20000;
+    // Set active continuous talent mode to 20s (or 30s at Ship Upgrade Lv5)
+    activeTalentTimer.current = (shipUpgradeLevelRef.current || 0) >= 5 ? 30000 : 20000;
     lastTalentShootTime.current = 0; // fire first round immediately
     
     const px = shipPos.current.x;
@@ -1657,7 +1657,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (distance < normalCrashRadius) {
             const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.90 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.95 : 1.0;
+            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.55 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.80 : 1.0;
 
             if (isTalentShield) {
               playSound('hit');
@@ -2258,7 +2258,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (distance < contactRadius) {
             const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.90 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.95 : 1.0;
+            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.55 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.80 : 1.0;
 
             if (isTalentShield) {
               playSound('hit');
@@ -2365,7 +2365,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (distance < bul.radius + 15) {
             const isTalentShield = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.90 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.95 : 1.0;
+            const resistanceMult = (shipUpgradeLevelRef.current || 0) >= 2 ? 0.55 : (shipUpgradeLevelRef.current || 0) >= 1 ? 0.80 : 1.0;
 
             if (isTalentShield) {
               playSound('hit');
@@ -3030,8 +3030,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.lineWidth = 4.5;
         
         ctx.beginPath();
+        const maxTalentDuration = (shipUpgradeLevelRef.current || 0) >= 5 ? 30000 : 20000;
         const progressPct = activeTalentTimer.current > 0 
-          ? (activeTalentTimer.current / 20000) 
+          ? (activeTalentTimer.current / maxTalentDuration) 
           : (talentCharge.current / 100);
         const progressRad = progressPct * Math.PI * 2;
         ctx.arc(0, 0, btnRadius, -Math.PI / 2, progressRad - Math.PI / 2);
