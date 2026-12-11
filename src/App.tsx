@@ -10,7 +10,7 @@ import { MainMenu } from './components/MainMenu';
 import { GameOver } from './components/GameOver';
 import { GameCanvas } from './components/GameCanvas';
 import { setSoundEnabled, playSound } from './utils/audio';
-import { Ship, UpgradesState, PowerUpType } from './types';
+import { Ship, UpgradesState, PowerUpType, GameMode } from './types';
 import { AccountManager } from './components/AccountManager';
 import { MultiplayerMenu } from './components/MultiplayerMenu';
 import { MultiplayerGameCanvas } from './components/MultiplayerGameCanvas';
@@ -53,6 +53,8 @@ const SUPER_POWERUP_COSTS: Partial<Record<PowerUpType, number>> = {
 export default function App() {
   // Game state controllers
   const [gameState, setGameState] = useState<'menu' | 'playing' | 'gameover'>('menu');
+  const [selectedGameMode, setSelectedGameMode] = useState<GameMode>('infinite');
+  const [currentWave, setCurrentWave] = useState<number>(1);
 
   // Clock time string updated every second
   const [timeString, setTimeString] = useState<string>('');
@@ -532,12 +534,21 @@ export default function App() {
     return isNewRecord;
   };
 
-  // Start active takeoff
-  const handleStartGame = () => {
+  const activeShip = SHIPS[selectedShipIndex] || SHIPS[0];
+  const activeShipLevel = shipUpgrades?.[activeShip?.id ?? ''] || 0;
+  const isRaidUnlocked = activeShipLevel >= 2;
+
+  // Start active takeoff in the chosen game mode
+  const handleStartGame = (modeOverride?: GameMode) => {
+    const modeToStart = modeOverride ?? selectedGameMode;
+    if (modeToStart === 'raid' && !isRaidUnlocked) return;
+
+    setSelectedGameMode(modeToStart);
     hasSavedRunRef.current = false;
     setCurrentScore(0);
     setCurrentGems(0);
     setCurrentIntegrity(100);
+    setCurrentWave(1);
     setIsNewRecordThisRun(false);
     setIsPaused(false);
     setPowerupDurations({ shield: 0, magnet: 0, slowmo: 0, shoot: 0 });
@@ -615,8 +626,6 @@ export default function App() {
 
     return { success: false, message: 'Code promo invalide.' };
   };
-
-  const activeShip = SHIPS[selectedShipIndex] || SHIPS[0];
 
   // Helper formatting score with sleek zeros
   const formatScore = (val: number) => {
@@ -797,9 +806,11 @@ export default function App() {
             unlockedPowerups={unlockedPowerups}
             superPowerups={activeSuperPowerups}
             shipUpgradeLevel={shipUpgrades[activeShip.id] || 0}
+            gameMode={selectedGameMode}
             onGameOver={handleGameOver}
             onUpdateStats={handleUpdateStats}
             onPowerUpStatus={handlePowerUpStatus}
+            onWaveChange={setCurrentWave}
             difficulty="medium"
           />
         )}
@@ -846,6 +857,18 @@ export default function App() {
                 </span>
               </div>
             </div>
+
+            {/* Raid Mode Wave Bar */}
+            {selectedGameMode === 'raid' && (
+              <div className="w-full flex items-center justify-between px-3 py-1.5 mt-1.5 rounded-xl bg-slate-950/75 border border-red-500/35 text-[11px] font-orbitron">
+                <span className="font-black text-red-400 uppercase tracking-wider tabular-nums">
+                  Raid · Vague {currentWave}
+                </span>
+                <span className="font-bold text-emerald-400 tabular-nums">
+                  Palier +5 000 💎 : Vague {Math.ceil(currentWave / 5) * 5}
+                </span>
+              </div>
+            )}
 
             {/* Active Multiplier Counts / Badges Row */}
             <div id="bonus-indicator" className="w-full flex flex-col gap-1.5 py-1 items-center mt-1.5 min-h-[44px]">
@@ -994,7 +1017,13 @@ export default function App() {
 
                 <div className="border-t border-slate-800 my-2"></div>
 
-                {/* ACTIVE SHIP DETAIL */}
+                {/* ACTIVE SHIP & MODE DETAIL */}
+                <div className="flex justify-between items-center px-1 py-0.5">
+                  <span className="text-slate-400 font-semibold text-xs">Niveau :</span>
+                  <span className={`font-orbitron font-bold text-xs uppercase tracking-wider tabular-nums ${selectedGameMode === 'raid' ? 'text-red-400' : 'text-cyan-300'}`}>
+                    {selectedGameMode === 'raid' ? `Raid · Vague ${currentWave}` : 'Infini'}
+                  </span>
+                </div>
                 <div className="flex justify-between items-center px-1 py-0.5">
                   <span className="text-slate-400 font-semibold text-xs">Vaisseau piloté :</span>
                   <span className="text-cyan-300 font-orbitron font-bold text-xs uppercase tracking-widest">
@@ -1058,7 +1087,15 @@ export default function App() {
               onUpgradePowerup={handleUpgradePowerup}
               onSelectShip={handleSelectShip}
               onBuyShip={handleBuyShip}
-              onStartGame={handleStartGame}
+              onStartGame={() => {
+                playSound('powerup');
+                handleStartGame('infinite');
+              }}
+              isRaidUnlocked={isRaidUnlocked}
+              onStartRaid={() => {
+                playSound('powerup');
+                handleStartGame('raid');
+              }}
               onToggleSound={handleToggleSound}
               username={username}
               onOpenAccount={() => setIsAccountOpen(true)}
@@ -1072,7 +1109,9 @@ export default function App() {
               score={currentScore}
               gems={currentGems}
               isNewRecord={isNewRecordThisRun}
-              onRestart={handleStartGame}
+              gameMode={selectedGameMode}
+              wave={currentWave}
+              onRestart={() => handleStartGame(selectedGameMode)}
               onHome={() => setGameState('menu')}
             />
           )}

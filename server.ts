@@ -43,13 +43,24 @@ async function startServer() {
   const httpServer = createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
-  // Handle HTTP requests upgrade to WebSockets
+  // Handle HTTP requests upgrade to WebSockets safely
   httpServer.on('upgrade', (request, socket, head) => {
-    if (request.url?.startsWith('/multiplayer')) {
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
+    try {
+      const parsedUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      if (parsedUrl.pathname === '/multiplayer' || parsedUrl.pathname === '/multiplayer/') {
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          wss.emit('connection', ws, request);
+        });
+      } else {
+        socket.destroy();
+      }
+    } catch {
+      socket.destroy();
     }
+  });
+
+  wss.on('error', (err) => {
+    console.error('[SpaceFury WSS Error]', err);
   });
 
   // API Route for health and active rooms check
@@ -60,38 +71,79 @@ async function startServer() {
   // State managers
   const rooms = new Map<string, Room>();
 
-  // Heartbeat to keep connections alive and detect silent drops
+  // Heartbeat (15s) to keep connections alive across proxies and detect silent drops
   const interval = setInterval(() => {
     wss.clients.forEach((ws: CustomWebSocket) => {
       if (ws.isAlive === false) {
         return ws.terminate();
       }
       ws.isAlive = false;
-      ws.ping();
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.ping();
+        }
+      } catch {
+        // Ignore transient ping errors
+      }
     });
-  }, 30000);
+  }, 15000);
 
   wss.on('close', () => {
     clearInterval(interval);
   });
 
-  // Send list of online players to everyone who is in the main lobby (not in a room)
+  function safeSend(client: WebSocket, payloadObj: unknown) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(JSON.stringify(payloadObj));
+      } catch (err) {
+        console.error('[SpaceFury WS Send Error]', err);
+      }
+    }
+  }
+
+  function normalizeIp(rawIp: string): string {
+    return rawIp.replace(/^::ffff:/, '').trim() || '127.0.0.1';
+  }
+
+  function getOpenRoomsList() {
+    const openRooms: { code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[] = [];
+    rooms.forEach((room) => {
+      if (room.status === 'lobby' && room.players.size > 0 && room.players.size < 6) {
+        const hostPlayer = Array.from(room.players.values()).find((p) => p.isHost) || Array.from(room.players.values())[0];
+        openRooms.push({
+          code: room.code,
+          mode: room.mode,
+          hostName: hostPlayer ? hostPlayer.username : 'Inconnu',
+          playerCount: room.players.size,
+        });
+      }
+    });
+    return openRooms;
+  }
+
+  // Send list of online players and open rooms to everyone in the main lobby (not in a room)
   function broadcastOnlinePlayers() {
-    const onlineList: string[] = [];
+    const onlineSet = new Set<string>();
     wss.clients.forEach((client: CustomWebSocket) => {
       if (client.username && !client.roomCode && client.readyState === WebSocket.OPEN) {
-        onlineList.push(client.username);
+        onlineSet.add(client.username);
       }
     });
 
-    const payload = JSON.stringify({
-      type: "online_players",
-      players: onlineList
-    });
+    const onlineList = Array.from(onlineSet);
+    const openRooms = getOpenRoomsList();
 
     wss.clients.forEach((client: CustomWebSocket) => {
       if (client.username && !client.roomCode && client.readyState === WebSocket.OPEN) {
-        client.send(payload);
+        safeSend(client, {
+          type: 'online_players',
+          players: onlineList.filter((name) => name !== client.username),
+        });
+        safeSend(client, {
+          type: 'open_rooms',
+          rooms: openRooms,
+        });
       }
     });
   }
@@ -99,8 +151,8 @@ async function startServer() {
   // Handle WS Connection
   wss.on('connection', (ws: CustomWebSocket, req: any) => {
     ws.isAlive = true;
-    
-    // Extract client IP address for local network/hotspot auto-discovery
+
+    // Extract & normalize client IP address for local network/hotspot auto-discovery
     let ip = "127.0.0.1";
     if (req) {
       const forwarded = req.headers['x-forwarded-for'];
@@ -110,49 +162,97 @@ async function startServer() {
         ip = req.socket.remoteAddress || "127.0.0.1";
       }
     }
-    ws.ipAddress = ip;
+    ws.ipAddress = normalizeIp(ip);
 
     ws.on('pong', () => {
       ws.isAlive = true;
     });
 
-    ws.on('message', (message: string) => {
+    ws.on('error', (err) => {
+      console.error('[SpaceFury Client Socket Error]', err);
+    });
+
+    ws.on('message', (rawMessage: string | Buffer) => {
       try {
-        const data = JSON.parse(message);
+        const messageText = typeof rawMessage === 'string' ? rawMessage : rawMessage.toString('utf8');
+        const data = JSON.parse(messageText);
         const { type } = data;
+        ws.isAlive = true;
+
+        if (type === 'ping') {
+          safeSend(ws, { type: 'pong', ts: Date.now() });
+          return;
+        }
 
         if (type === 'auth') {
-          ws.username = data.username;
+          const cleanName = String(data.username || '').trim();
+          if (!cleanName) {
+            safeSend(ws, { type: 'error', message: 'Pseudo de pilote invalide.' });
+            return;
+          }
+
+          // Clean up any stale socket sessions with the same username
+          wss.clients.forEach((other: CustomWebSocket) => {
+            if (other !== ws && other.username === cleanName) {
+              handlePlayerLeaving(other, true);
+              try {
+                other.terminate();
+              } catch {
+                // Ignore terminate errors
+              }
+            }
+          });
+
+          ws.username = cleanName;
           ws.roomCode = undefined;
+          safeSend(ws, { type: 'auth_ok', username: cleanName });
           broadcastOnlinePlayers();
           return;
         }
 
         if (type === 'get_online_players') {
-          const onlineList: string[] = [];
+          const onlineSet = new Set<string>();
           wss.clients.forEach((client: CustomWebSocket) => {
             if (client.username && !client.roomCode && client.username !== ws.username && client.readyState === WebSocket.OPEN) {
-              onlineList.push(client.username);
+              onlineSet.add(client.username);
             }
           });
-          ws.send(JSON.stringify({
+          safeSend(ws, {
             type: "online_players",
-            players: onlineList
-          }));
+            players: Array.from(onlineSet),
+          });
+          return;
+        }
+
+        if (type === 'get_open_rooms') {
+          safeSend(ws, {
+            type: 'open_rooms',
+            rooms: getOpenRoomsList(),
+          });
           return;
         }
 
         if (type === 'create_room') {
-          if (!ws.username) return;
-          
-          // Generate an elegant 5-character alphanumeric room code
-          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-          let code = '';
-          for (let i = 0; i < 5; i++) {
-            code += chars.charAt(Math.floor(Math.random() * chars.length));
+          if (!ws.username) {
+            safeSend(ws, { type: 'error', message: 'Session non authentifiée. Reconnexion en cours...' });
+            return;
           }
 
-          const mode = data.mode || 'coop';
+          if (ws.roomCode) {
+            handlePlayerLeaving(ws, true);
+          }
+          
+          // Generate a unique 5-character alphanumeric room code
+          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          let code = '';
+          do {
+            code = '';
+            for (let i = 0; i < 5; i++) {
+              code += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+          } while (rooms.has(code));
+
+          const mode = data.mode === 'pvp' ? 'pvp' : 'coop';
           const newRoom: Room = {
             code,
             mode,
@@ -177,12 +277,12 @@ async function startServer() {
           rooms.set(code, newRoom);
           ws.roomCode = code;
 
-          ws.send(JSON.stringify({
+          safeSend(ws, {
             type: 'room_created',
             code,
             mode,
             players: Array.from(newRoom.players.values())
-          }));
+          });
 
           broadcastOnlinePlayers();
           return;
@@ -193,7 +293,7 @@ async function startServer() {
           
           const localLobbies: any[] = [];
           rooms.forEach((room) => {
-            if (room.status === 'lobby' && room.ipAddress === ws.ipAddress) {
+            if (room.status === 'lobby' && room.ipAddress === ws.ipAddress && room.players.size < 6) {
               const hostPlayer = Array.from(room.players.values()).find(p => p.isHost);
               localLobbies.push({
                 code: room.code,
@@ -204,33 +304,34 @@ async function startServer() {
             }
           });
 
-          ws.send(JSON.stringify({
+          safeSend(ws, {
             type: 'local_rooms_discovered',
             rooms: localLobbies,
             myIp: ws.ipAddress
-          }));
+          });
           return;
         }
 
         if (type === 'join_or_create_local') {
-          if (!ws.username || !ws.ipAddress) return;
+          if (!ws.username || !ws.ipAddress) {
+            safeSend(ws, { type: 'error', message: 'Connexion au serveur incomplète.' });
+            return;
+          }
+
+          if (ws.roomCode) {
+            handlePlayerLeaving(ws, true);
+          }
           
           // Look for an existing local room in lobby state
           let targetRoom: Room | undefined;
           rooms.forEach((room) => {
-            if (room.status === 'lobby' && room.ipAddress === ws.ipAddress) {
+            if (!targetRoom && room.status === 'lobby' && room.ipAddress === ws.ipAddress && room.players.size < 6) {
               targetRoom = room;
             }
           });
 
           if (targetRoom) {
-            // Join this existing local room!
             const room = targetRoom;
-            if (room.players.size >= 6) {
-              ws.send(JSON.stringify({ type: 'error', message: 'La partie locale sur ce réseau est pleine.' }));
-              return;
-            }
-
             const newPlayer: PlayerInfo = {
               username: ws.username,
               shipId: data.shipId || 'neon-cyan',
@@ -248,34 +349,37 @@ async function startServer() {
 
             const playersList = Array.from(room.players.values());
             wss.clients.forEach((client: CustomWebSocket) => {
-              if (client.roomCode === room.code && client.readyState === WebSocket.OPEN) {
-                client.send(JSON.stringify({
+              if (client.roomCode === room.code && client !== ws && client.readyState === WebSocket.OPEN) {
+                safeSend(client, {
                   type: 'player_joined',
                   players: playersList,
                   newPlayer: ws.username,
                   mode: room.mode
-                }));
+                });
               }
             });
 
-            ws.send(JSON.stringify({
+            safeSend(ws, {
               type: 'room_created',
               code: room.code,
               mode: room.mode,
               players: playersList,
               isAutoWifi: true
-            }));
+            });
 
             broadcastOnlinePlayers();
           } else {
             // Create a new local room!
             const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
             let code = 'LAN-';
-            for (let i = 0; i < 4; i++) {
-              code += chars.charAt(Math.floor(Math.random() * chars.length));
-            }
+            do {
+              code = 'LAN-';
+              for (let i = 0; i < 4; i++) {
+                code += chars.charAt(Math.floor(Math.random() * chars.length));
+              }
+            } while (rooms.has(code));
 
-            const mode = data.mode || 'coop';
+            const mode = data.mode === 'pvp' ? 'pvp' : 'coop';
             const newRoom: Room = {
               code,
               mode,
@@ -300,13 +404,13 @@ async function startServer() {
             rooms.set(code, newRoom);
             ws.roomCode = code;
 
-            ws.send(JSON.stringify({
+            safeSend(ws, {
               type: 'room_created',
               code,
               mode,
               players: Array.from(newRoom.players.values()),
               isAutoWifi: true
-            }));
+            });
 
             broadcastOnlinePlayers();
           }
@@ -314,30 +418,37 @@ async function startServer() {
         }
 
         if (type === 'join_room') {
-          if (!ws.username) return;
-          const code = String(data.code).toUpperCase().trim();
+          if (!ws.username) {
+            safeSend(ws, { type: 'error', message: 'Session non authentifiée.' });
+            return;
+          }
+          const code = String(data.code || '').toUpperCase().trim();
           const room = rooms.get(code);
 
           if (!room) {
-            ws.send(JSON.stringify({ type: 'error', message: 'La partie demandée n\'existe pas.' }));
+            safeSend(ws, { type: 'error', message: 'La partie demandée n\'existe pas.' });
             return;
           }
 
           if (room.status !== 'lobby') {
-            ws.send(JSON.stringify({ type: 'error', message: 'La partie a déjà commencé.' }));
+            safeSend(ws, { type: 'error', message: 'La partie a déjà commencé.' });
             return;
           }
 
-          if (room.players.size >= 6) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Cette partie est déjà complète (max 6 joueurs).' }));
+          if (room.players.size >= 6 && !room.players.has(ws.username)) {
+            safeSend(ws, { type: 'error', message: 'Cette partie est déjà complète (max 6 joueurs).' });
             return;
           }
 
-          // Register player
+          if (ws.roomCode && ws.roomCode !== code) {
+            handlePlayerLeaving(ws, true);
+          }
+
+          const existingPlayer = room.players.get(ws.username);
           const newPlayer: PlayerInfo = {
             username: ws.username,
-            shipId: data.shipId || 'neon-cyan',
-            isHost: false,
+            shipId: data.shipId || existingPlayer?.shipId || 'neon-cyan',
+            isHost: existingPlayer?.isHost ?? false,
             lives: 3,
             score: 0,
             x: 150,
@@ -349,16 +460,25 @@ async function startServer() {
           room.players.set(ws.username, newPlayer);
           ws.roomCode = code;
 
-          // Notify room
           const playersList = Array.from(room.players.values());
+
+          // Confirm join explicitly to the joining client
+          safeSend(ws, {
+            type: 'room_joined',
+            code,
+            mode: room.mode,
+            players: playersList
+          });
+
+          // Notify existing room members
           wss.clients.forEach((client: CustomWebSocket) => {
-            if (client.roomCode === code && client.readyState === WebSocket.OPEN) {
-              client.send(JSON.stringify({
+            if (client.roomCode === code && client !== ws && client.readyState === WebSocket.OPEN) {
+              safeSend(client, {
                 type: 'player_joined',
                 players: playersList,
                 newPlayer: ws.username,
                 mode: room.mode
-              }));
+              });
             }
           });
 
@@ -374,12 +494,12 @@ async function startServer() {
 
           wss.clients.forEach((client: CustomWebSocket) => {
             if (client.username === target && !client.roomCode && client.readyState === WebSocket.OPEN) {
-              client.send(JSON.stringify({
+              safeSend(client, {
                 type: 'invited',
                 host: ws.username,
                 code: ws.roomCode,
                 mode: room.mode
-              }));
+              });
             }
           });
           return;
@@ -395,15 +515,20 @@ async function startServer() {
           if (!hostPlayer || !hostPlayer.isHost) return;
 
           room.status = 'playing';
+          const playersList = Array.from(room.players.values());
 
           wss.clients.forEach((client: CustomWebSocket) => {
             if (client.roomCode === ws.roomCode && client.readyState === WebSocket.OPEN) {
-              client.send(JSON.stringify({
+              safeSend(client, {
                 type: 'game_started',
-                mode: room.mode
-              }));
+                mode: room.mode,
+                code: room.code,
+                players: playersList
+              });
             }
           });
+
+          broadcastOnlinePlayers();
           return;
         }
 
@@ -412,18 +537,18 @@ async function startServer() {
           // Forward event to all other clients in the same room
           wss.clients.forEach((client: CustomWebSocket) => {
             if (client.roomCode === ws.roomCode && client !== ws && client.readyState === WebSocket.OPEN) {
-              client.send(JSON.stringify({
+              safeSend(client, {
                 type: 'room_broadcast',
                 from: ws.username,
                 payload: data.payload
-              }));
+              });
             }
           });
           return;
         }
 
         if (type === 'leave_room') {
-          handlePlayerLeaving(ws);
+          handlePlayerLeaving(ws, false);
           return;
         }
 
@@ -433,11 +558,11 @@ async function startServer() {
     });
 
     ws.on('close', () => {
-      handlePlayerLeaving(ws);
+      handlePlayerLeaving(ws, false);
     });
   });
 
-  function handlePlayerLeaving(ws: CustomWebSocket) {
+  function handlePlayerLeaving(ws: CustomWebSocket, suppressBroadcast = false) {
     const code = ws.roomCode;
     const name = ws.username;
     ws.roomCode = undefined;
@@ -462,17 +587,19 @@ async function startServer() {
           const updatedPlayersList = Array.from(room.players.values());
           wss.clients.forEach((client: CustomWebSocket) => {
             if (client.roomCode === code && client.readyState === WebSocket.OPEN) {
-              client.send(JSON.stringify({
+              safeSend(client, {
                 type: 'player_left',
                 username: name,
                 players: updatedPlayersList
-              }));
+              });
             }
           });
         }
       }
     }
-    broadcastOnlinePlayers();
+    if (!suppressBroadcast) {
+      broadcastOnlinePlayers();
+    }
   }
 
   // Vite middleware for development

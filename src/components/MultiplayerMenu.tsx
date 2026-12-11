@@ -36,10 +36,12 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   const [gameMode, setGameMode] = useState<'coop' | 'pvp'>('coop');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [statusMsg, setStatusMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('Connexion au serveur...');
+  const [connectionState, setConnectionState] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting');
   
   // Real-time states
   const [onlinePlayers, setOnlinePlayers] = useState<string[]>([]);
+  const [openRooms, setOpenRooms] = useState<{ code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[]>([]);
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [roomPlayers, setRoomPlayers] = useState<PlayerInfo[]>([]);
   const [invitations, setInvitations] = useState<{ host: string; code: string; mode: 'coop' | 'pvp' }[]>([]);
@@ -47,68 +49,162 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
   const wsRef = useRef<WebSocket | null>(null);
   const hasStartedRef = useRef(false);
+  const isUnmountedRef = useRef(false);
+  const roomCodeRef = useRef<string | null>(null);
+  const roomPlayersRef = useRef<PlayerInfo[]>([]);
+  const reconnectAttemptRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Initialize WebSocket connection when entering Multiplayer
-  useEffect(() => {
+  const clearTimers = () => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (heartbeatTimerRef.current) {
+      clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+  };
+
+  const connectWebSocket = (isManualRetry = false) => {
+    if (isUnmountedRef.current || hasStartedRef.current) return;
+
+    if (isManualRetry) {
+      reconnectAttemptRef.current = 0;
+    }
+
+    clearTimers();
+
+    if (wsRef.current) {
+      try {
+        wsRef.current.onopen = null;
+        wsRef.current.onmessage = null;
+        wsRef.current.onerror = null;
+        wsRef.current.onclose = null;
+        if (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING) {
+          wsRef.current.close();
+        }
+      } catch {
+        // Ignore close errors
+      }
+      wsRef.current = null;
+    }
+
+    setConnectionState(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
+    setStatusMsg(reconnectAttemptRef.current > 0 ? 'Reconnexion au serveur en cours...' : 'Connexion au serveur...');
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/multiplayer`;
-    const ws = new WebSocket(wsUrl);
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      setConnectionState('disconnected');
+      setErrorMsg('Impossible de joindre le serveur multijoueur.');
+      return;
+    }
+
     wsRef.current = ws;
 
     ws.onopen = () => {
-      // Authenticate socket with current username
-      ws.send(JSON.stringify({
-        type: 'auth',
-        username
-      }));
+      if (isUnmountedRef.current || wsRef.current !== ws) return;
 
-      // Pull current online players
-      ws.send(JSON.stringify({
-        type: 'get_online_players'
-      }));
-      
-      setStatusMsg('Connecté au serveur de combat !');
+      reconnectAttemptRef.current = 0;
+      setConnectionState('connected');
       setErrorMsg('');
+      setStatusMsg('Connecté au serveur de combat !');
+
+      ws.send(JSON.stringify({ type: 'auth', username }));
+      ws.send(JSON.stringify({ type: 'get_online_players' }));
+      ws.send(JSON.stringify({ type: 'get_open_rooms' }));
+      ws.send(JSON.stringify({ type: 'discover_local_rooms' }));
+
+      heartbeatTimerRef.current = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          } catch {
+            // Ignore transient heartbeat send errors
+          }
+        }
+      }, 15000);
     };
 
     ws.onmessage = (event) => {
+      if (isUnmountedRef.current || wsRef.current !== ws) return;
       try {
         const data = JSON.parse(event.data);
         
         switch (data.type) {
+          case 'pong':
+            break;
+
+          case 'auth_ok':
+            if (roomCodeRef.current) {
+              roomCodeRef.current = null;
+              roomPlayersRef.current = [];
+              setRoomCode(null);
+              setRoomPlayers([]);
+              setActivePane('selection');
+            }
+            break;
+
           case 'online_players':
-            // Filter out self
-            setOnlinePlayers(data.players.filter((name: string) => name !== username));
+            setOnlinePlayers((Array.isArray(data.players) ? data.players : []).filter((name: string) => name !== username));
+            break;
+
+          case 'open_rooms':
+            setOpenRooms(Array.isArray(data.rooms) ? data.rooms : []);
             break;
 
           case 'room_created':
-            setRoomCode(data.code);
-            setRoomPlayers(data.players);
-            setGameMode(data.mode);
+          case 'room_joined': {
+            const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
+            roomCodeRef.current = data.code || null;
+            roomPlayersRef.current = nextPlayers;
+            setRoomCode(data.code || null);
+            setRoomPlayers(nextPlayers);
+            setGameMode(data.mode === 'pvp' ? 'pvp' : 'coop');
             setActivePane('lobby');
-            setStatusMsg(data.isAutoWifi ? `📡 Connecté au réseau local (Hôte : ${data.players.find((p: any) => p.isHost)?.username || 'Inconnu'})` : `Salon créé : CODE ${data.code}`);
+            setErrorMsg('');
+            if (data.type === 'room_created') {
+              setStatusMsg(
+                data.isAutoWifi
+                  ? `📡 Connecté au réseau local (Hôte : ${nextPlayers.find((p) => p.isHost)?.username || 'Inconnu'})`
+                  : `Salon créé : CODE ${data.code}`
+              );
+            } else {
+              setStatusMsg(`Salon rejoint : CODE ${data.code}`);
+            }
             playSound('powerup');
             break;
+          }
 
           case 'local_rooms_discovered':
-            setDiscoveredLanRooms(data.rooms);
+            setDiscoveredLanRooms(Array.isArray(data.rooms) ? data.rooms : []);
             break;
 
-          case 'player_joined':
-            setRoomPlayers(data.players);
+          case 'player_joined': {
+            const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
+            roomPlayersRef.current = nextPlayers;
+            setRoomPlayers(nextPlayers);
             setStatusMsg(`${data.newPlayer} a rejoint le salon !`);
             playSound('collect');
             break;
+          }
 
-          case 'player_left':
-            setRoomPlayers(data.players);
+          case 'player_left': {
+            const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
+            roomPlayersRef.current = nextPlayers;
+            setRoomPlayers(nextPlayers);
             setStatusMsg(`${data.username} a quitté le salon.`);
             playSound('shield_break');
-            // If we are now the host (assigned by server)
             break;
+          }
 
           case 'invited':
-            // Add invitation if not already invited by this host
             setInvitations((prev) => {
               if (prev.some((inv) => inv.code === data.code)) return prev;
               playSound('powerup');
@@ -116,20 +212,28 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
             });
             break;
 
-          case 'game_started':
+          case 'game_started': {
             playSound('powerup');
-            // Transition directly to the multiplayer canvas!
-            // Hand over the WebSocket instance to the multiplayer gameplay component
             if (wsRef.current) {
               hasStartedRef.current = true;
-              // Remove current listener to avoid conflict with gameplay listeners
+              clearTimers();
+              const finalCode = data.code || roomCodeRef.current || '';
+              const finalPlayers: PlayerInfo[] =
+                Array.isArray(data.players) && data.players.length > 0
+                  ? data.players
+                  : roomPlayersRef.current;
+              const amIHost = finalPlayers.some((p) => p.username === username && p.isHost);
+
               wsRef.current.onmessage = null;
-              onStartMultiplayerGame(data.mode, roomCode || '', roomPlayers.find(p => p.username === username)?.isHost || false, roomPlayers, wsRef.current);
+              wsRef.current.onerror = null;
+              wsRef.current.onclose = null;
+              onStartMultiplayerGame(data.mode === 'pvp' ? 'pvp' : 'coop', finalCode, amIHost, finalPlayers, wsRef.current);
             }
             break;
+          }
 
           case 'error':
-            setErrorMsg(data.message);
+            setErrorMsg(data.message || 'Erreur du serveur multijoueur.');
             playSound('shield_break');
             break;
             
@@ -142,35 +246,66 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     };
 
     ws.onerror = () => {
-      setErrorMsg('Erreur de communication avec le serveur.');
+      if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== ws) return;
+      setErrorMsg('Connexion instable avec le serveur. Reconnexion automatique...');
     };
 
     ws.onclose = () => {
-      setStatusMsg('Déconnecté du serveur.');
+      if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== ws) return;
+      if (heartbeatTimerRef.current) {
+        clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
+
+      const attempt = reconnectAttemptRef.current;
+      const delay = Math.min(8000, 1000 * Math.pow(2, attempt));
+      reconnectAttemptRef.current = attempt + 1;
+      setConnectionState('reconnecting');
+      setStatusMsg(`Serveur déconnecté. Reconnexion dans ${Math.round(delay / 1000)}s...`);
+
+      reconnectTimerRef.current = setTimeout(() => {
+        connectWebSocket(false);
+      }, delay);
     };
+  };
+
+  // Initialize resilient WebSocket connection when entering Multiplayer
+  useEffect(() => {
+    isUnmountedRef.current = false;
+    hasStartedRef.current = false;
+    connectWebSocket(true);
 
     return () => {
-      // Clean up connection on unmount if we didn't start the game
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !hasStartedRef.current) {
-        wsRef.current.close();
+      isUnmountedRef.current = true;
+      clearTimers();
+      if (wsRef.current && !hasStartedRef.current) {
+        try {
+          wsRef.current.onopen = null;
+          wsRef.current.onmessage = null;
+          wsRef.current.onerror = null;
+          wsRef.current.onclose = null;
+          if (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING) {
+            wsRef.current.close();
+          }
+        } catch {
+          // Ignore close errors on unmount
+        }
       }
     };
   }, [username]);
 
-  // Auto-scan for active games on the same local network/hotspot
+  // Auto-scan for active games on the local network & refresh open online rooms
   useEffect(() => {
     if (activePane !== 'selection') return;
     
     const triggerScan = () => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'discover_local_rooms' }));
+        wsRef.current.send(JSON.stringify({ type: 'get_open_rooms' }));
       }
     };
 
-    // Scan immediately
     triggerScan();
-
-    // Re-scan every 4 seconds to detect newly started host hotspots
     const intervalId = setInterval(triggerScan, 4000);
     return () => clearInterval(intervalId);
   }, [activePane]);
@@ -178,7 +313,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   // Action: Connect via local wifi/hotspot automatically
   const handleAutoConnectLocal = () => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setErrorMsg('Connexion au serveur non établie.');
+      setErrorMsg('Connexion au serveur en cours, veuillez patienter ou cliquer sur Reconnecter.');
       return;
     }
     setErrorMsg('');
@@ -195,7 +330,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   // Action: Create Room
   const handleCreateRoom = () => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setErrorMsg('Connexion au serveur non établie.');
+      setErrorMsg('Connexion au serveur en cours, veuillez patienter ou cliquer sur Reconnecter.');
       return;
     }
     setErrorMsg('');
@@ -206,7 +341,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     }));
   };
 
-  // Action: Join Room
+  // Action: Join Room (waits for server confirmation via room_joined)
   const handleJoinRoom = (codeToJoin?: string) => {
     const targetCode = (codeToJoin || roomCodeInput).toUpperCase().trim();
     if (!targetCode) {
@@ -214,17 +349,16 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
       return;
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setErrorMsg('Connexion au serveur non établie.');
+      setErrorMsg('Connexion au serveur en cours, veuillez patienter ou cliquer sur Reconnecter.');
       return;
     }
     setErrorMsg('');
+    setStatusMsg(`Connexion au salon ${targetCode}...`);
     wsRef.current.send(JSON.stringify({
       type: 'join_room',
       code: targetCode,
       shipId: selectedShipId
     }));
-    setRoomCode(targetCode);
-    setActivePane('lobby');
   };
 
   // Action: Invite Player
@@ -240,7 +374,6 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
   // Action: Accept Invite
   const handleAcceptInvite = (inv: { host: string; code: string; mode: 'coop' | 'pvp' }) => {
-    // Remove from invitations
     setInvitations((prev) => prev.filter((i) => i.code !== inv.code));
     setGameMode(inv.mode);
     handleJoinRoom(inv.code);
@@ -267,6 +400,8 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
         type: 'leave_room'
       }));
     }
+    roomCodeRef.current = null;
+    roomPlayersRef.current = [];
     setRoomCode(null);
     setRoomPlayers([]);
     setActivePane('selection');
@@ -300,9 +435,30 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
       {/* Connection and System Status Indicators */}
       {statusMsg && (
-        <div className="my-1.5 px-3 py-1 bg-slate-900/60 border border-slate-800 rounded-xl text-[10px] font-bold text-slate-400 flex items-center gap-1.5 shrink-0 animate-fade-in justify-center">
-          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          {statusMsg}
+        <div className="my-1.5 px-3 py-1 bg-slate-900/60 border border-slate-800 rounded-xl text-[10px] font-bold text-slate-300 flex items-center justify-between gap-2 shrink-0 animate-fade-in">
+          <div className="flex items-center gap-1.5">
+            <div
+              className={`w-2 h-2 rounded-full ${
+                connectionState === 'connected'
+                  ? 'bg-emerald-500 animate-pulse'
+                  : connectionState === 'reconnecting' || connectionState === 'connecting'
+                    ? 'bg-amber-400 animate-ping'
+                    : 'bg-red-500'
+              }`}
+            />
+            <span>{statusMsg}</span>
+          </div>
+          {connectionState !== 'connected' && (
+            <button
+              onClick={() => {
+                playSound('collect');
+                connectWebSocket(true);
+              }}
+              className="px-2 py-0.5 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 rounded-lg text-[9px] font-orbitron uppercase tracking-wider cursor-pointer shrink-0"
+            >
+              Reconnecter
+            </button>
+          )}
         </div>
       )}
 
@@ -421,7 +577,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                     value={roomCodeInput}
                     onChange={(e) => setRoomCodeInput(e.target.value)}
                     placeholder="Saisir le Code (Ex: AB8FK)"
-                    maxLength={6}
+                    maxLength={8}
                     className="flex-1 bg-slate-950 border-2 border-slate-800 focus:border-emerald-500/70 text-white rounded-xl px-3 py-2 text-sm focus:outline-none transition-all font-orbitron font-bold tracking-widest uppercase text-center placeholder:normal-case placeholder:font-normal placeholder:tracking-normal"
                   />
                   <button
@@ -432,6 +588,61 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                     Rejoindre
                   </button>
                 </div>
+              </div>
+
+              {/* Box 2b: Open Online Rooms */}
+              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-left space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-amber-400 font-black uppercase tracking-widest flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    Salons ouverts en ligne ({openRooms.length})
+                  </span>
+                  <button
+                    onClick={() => {
+                      playSound('collect');
+                      if (wsRef.current?.readyState === WebSocket.OPEN) {
+                        wsRef.current.send(JSON.stringify({ type: 'get_open_rooms' }));
+                      }
+                    }}
+                    className="text-[9px] text-slate-400 hover:text-cyan-300 font-orbitron uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Actualiser
+                  </button>
+                </div>
+
+                {openRooms.length === 0 ? (
+                  <div className="bg-slate-950/50 border border-slate-850 p-2.5 rounded-xl text-center text-[10px] text-slate-500 font-medium">
+                    Aucun salon ouvert pour le moment. Créez-en un ci-dessus !
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-[130px] overflow-y-auto">
+                    {openRooms.map((openRoom) => (
+                      <div
+                        key={openRoom.code}
+                        className="bg-slate-950/85 border border-amber-500/20 p-2.5 rounded-xl flex justify-between items-center"
+                      >
+                        <div className="text-left">
+                          <span className="text-white text-xs font-bold block">
+                            👤 {openRoom.hostName} <span className="text-cyan-400 font-orbitron text-[10px]">({openRoom.code})</span>
+                          </span>
+                          <span className="text-slate-400 text-[9.5px] block">
+                            {openRoom.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} • {openRoom.playerCount}/6 pilotes
+                          </span>
+                        </div>
+                        <button
+                          onClick={() => {
+                            playSound('collect');
+                            handleJoinRoom(openRoom.code);
+                          }}
+                          className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-orbitron font-black text-[9.5px] px-3 py-1.5 rounded-lg uppercase tracking-wider cursor-pointer"
+                        >
+                          Rejoindre
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Box 3: Wi-Fi / Hotspot Auto Matchmaker */}

@@ -7,10 +7,14 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { RefreshCw, Home, AlertOctagon, Trophy, Gem, Award } from 'lucide-react';
 
+import { GameMode } from '../types';
+
 interface GameOverProps {
   score: number;
   gems: number;
   isNewRecord: boolean;
+  gameMode?: GameMode;
+  wave?: number;
   onRestart: () => void;
   onHome: () => void;
 }
@@ -19,6 +23,8 @@ export const GameOver: React.FC<GameOverProps> = ({
   score,
   gems,
   isNewRecord,
+  gameMode = 'infinite',
+  wave = 1,
   onRestart,
   onHome,
 }) => {
@@ -55,10 +61,18 @@ export const GameOver: React.FC<GameOverProps> = ({
         transition={{ delay: 0.2 }}
         className="my-6 space-y-4 bg-[#090b16]/90 border border-slate-800 p-5 rounded-2xl max-w-xs mx-auto w-full backdrop-blur-sm shadow-[0_4px_22px_rgba(0,0,0,0.6)]"
       >
+        {/* MODE / WAVE SECTION */}
+        <div className="flex justify-between items-center px-1">
+          <span className="text-slate-400 font-medium text-sm">Niveau de jeu :</span>
+          <span className={`font-orbitron font-black text-xs uppercase tracking-wider tabular-nums ${gameMode === 'raid' ? 'text-red-400' : 'text-cyan-400'}`}>
+            {gameMode === 'raid' ? `Raid · Vague ${wave}` : 'Infini'}
+          </span>
+        </div>
+
         {/* SCORE SECTION */}
         <div className="flex justify-between items-center px-1">
           <span className="text-slate-400 font-medium text-sm">Score de la manche :</span>
-          <span id="end-score" className="font-orbitron font-black text-2xl text-cyan-400">
+          <span id="end-score" className="font-orbitron font-black text-2xl text-cyan-400 tabular-nums">
             {score.toLocaleString()}
           </span>
         </div>
@@ -66,9 +80,9 @@ export const GameOver: React.FC<GameOverProps> = ({
         {/* GEMS COLLECTED SECTION */}
         <div className="flex justify-between items-center px-1">
           <span className="text-slate-400 font-medium text-sm">Émeraudes récoltées :</span>
-          <span id="end-gems" className="font-orbitron font-black text-xl text-emerald-400 flex items-center gap-1">
+          <span id="end-gems" className="font-orbitron font-black text-xl text-emerald-400 flex items-center gap-1 tabular-nums">
             <Gem className="w-4 h-4 text-emerald-400 animate-pulse" />
-            {gems}
+            {gems.toLocaleString()}
           </span>
         </div>
 

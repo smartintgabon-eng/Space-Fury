@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+export type GameMode = 'infinite' | 'raid';
+
 export interface Ship {
   id: string;
   name: string;
@@ -35,6 +37,8 @@ export interface Hazard {
   hType: HazardType;
   maxHp: number;
   hp: number;
+  isExplosive?: boolean;
+  isMeteor?: boolean;
 }
 
 export type GemType = 'emerald' | 'sapphire' | 'ruby';

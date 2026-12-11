@@ -32,6 +32,8 @@ interface MainMenuProps {
   onSelectShip: (index: number) => void;
   onBuyShip: (id: string, cost: number) => void;
   onStartGame: () => void;
+  isRaidUnlocked?: boolean;
+  onStartRaid?: () => void;
   onToggleSound: () => void;
   username: string | null;
   onOpenAccount: () => void;
@@ -60,6 +62,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onSelectShip,
   onBuyShip,
   onStartGame,
+  isRaidUnlocked = false,
+  onStartRaid,
   onToggleSound,
   username,
   onOpenAccount,
@@ -978,34 +982,75 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       {/* CORE CONTROL DRIVE DECK BAR AT THE GROUND */}
       <div className="mt-2 shrink-0 space-y-2">
         {menuTab === 'decoller' ? (
-          <div className="grid grid-cols-2 gap-2 max-w-xs mx-auto w-full">
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              id="btn-play"
-              onClick={onStartGame}
-              className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-red-600 to-orange-500 hover:from-red-500 hover:to-orange-400 text-white font-orbitron font-black text-xs py-4 px-1 rounded-xl shadow-lg shadow-red-500/25 transition-all uppercase tracking-wider border border-red-400/25 cursor-pointer"
-            >
-              SOLO <Rocket className="w-3.5 h-3.5" />
-            </motion.button>
+          isRaidUnlocked && onStartRaid ? (
+            <div className="grid grid-cols-3 gap-1.5 max-w-sm mx-auto w-full">
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                id="btn-play"
+                onClick={onStartGame}
+                className="flex items-center justify-center gap-1 bg-gradient-to-r from-red-600 to-orange-500 hover:from-red-500 hover:to-orange-400 text-white font-orbitron font-black text-[10px] sm:text-[11px] py-3.5 px-1.5 rounded-xl shadow-lg shadow-red-500/25 transition-all uppercase tracking-wider border border-red-400/25 cursor-pointer whitespace-nowrap"
+              >
+                SOLO <Rocket className="w-3 h-3 shrink-0" />
+              </motion.button>
 
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              id="btn-multi"
-              onClick={() => {
-                playSound('collect');
-                if (!username) {
-                  onOpenAccount();
-                } else {
-                  onOpenMultiplayer();
-                }
-              }}
-              className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-orbitron font-black text-xs py-4 px-1 rounded-xl shadow-lg shadow-cyan-600/25 transition-all uppercase tracking-wider border border-cyan-400/25 cursor-pointer animate-pulse"
-            >
-              MULTIJOUEUR <Users className="w-3.5 h-3.5" />
-            </motion.button>
-          </div>
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                id="btn-survie"
+                onClick={onStartRaid}
+                className="flex items-center justify-center gap-1 bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white font-orbitron font-black text-[10px] sm:text-[11px] py-3.5 px-1.5 rounded-xl shadow-lg shadow-purple-500/25 transition-all uppercase tracking-wider border border-purple-400/30 cursor-pointer whitespace-nowrap"
+              >
+                SURVIE <Shield className="w-3 h-3 shrink-0" />
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                id="btn-multi"
+                onClick={() => {
+                  playSound('collect');
+                  if (!username) {
+                    onOpenAccount();
+                  } else {
+                    onOpenMultiplayer();
+                  }
+                }}
+                className="flex items-center justify-center gap-1 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-orbitron font-black text-[10px] sm:text-[11px] py-3.5 px-1.5 rounded-xl shadow-lg shadow-cyan-600/25 transition-all uppercase tracking-wider border border-cyan-400/25 cursor-pointer animate-pulse whitespace-nowrap"
+              >
+                MULTIJOUEUR <Users className="w-3 h-3 shrink-0" />
+              </motion.button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 max-w-xs mx-auto w-full">
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                id="btn-play"
+                onClick={onStartGame}
+                className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-red-600 to-orange-500 hover:from-red-500 hover:to-orange-400 text-white font-orbitron font-black text-xs py-4 px-1 rounded-xl shadow-lg shadow-red-500/25 transition-all uppercase tracking-wider border border-red-400/25 cursor-pointer"
+              >
+                SOLO <Rocket className="w-3.5 h-3.5" />
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                id="btn-multi"
+                onClick={() => {
+                  playSound('collect');
+                  if (!username) {
+                    onOpenAccount();
+                  } else {
+                    onOpenMultiplayer();
+                  }
+                }}
+                className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-orbitron font-black text-xs py-4 px-1 rounded-xl shadow-lg shadow-cyan-600/25 transition-all uppercase tracking-wider border border-cyan-400/25 cursor-pointer animate-pulse"
+              >
+                MULTIJOUEUR <Users className="w-3.5 h-3.5" />
+              </motion.button>
+            </div>
+          )
         ) : (
           <motion.button
             whileHover={{ scale: 1.02 }}

@@ -134,6 +134,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
   const [players, setPlayers] = useState<PlayerInfo[]>(initialPlayers);
   const [isDead, setIsDead] = useState(false);
   const [gameResult, setGameResult] = useState<'victory' | 'defeat' | null>(null);
+  const [connectionLost, setConnectionLost] = useState(false);
 
   // High-frequency vectors in refs for high-fidelity canvas loop
   const playersRef = useRef<Map<string, PlayerInfo>>(new Map());
@@ -199,10 +200,22 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
       }));
     }
 
+    // Keep socket alive with periodic JSON heartbeat during match
+    const matchHeartbeat = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        } catch {
+          // Ignore transient heartbeat errors
+        }
+      }
+    }, 15000);
+
     // Connect WS listener
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        if (data.type === 'pong') return;
         if (data.type === 'room_broadcast') {
           const payload = data.payload;
           const sender = data.from;
@@ -280,10 +293,21 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
       }
     };
 
-    return () => {
-      ws.onmessage = null;
+    ws.onerror = () => {
+      setConnectionLost(true);
     };
-  }, [mode, initialPlayers, myUsername]);
+
+    ws.onclose = () => {
+      setConnectionLost(true);
+    };
+
+    return () => {
+      clearInterval(matchHeartbeat);
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+    };
+  }, [mode, initialPlayers, myUsername, ws]);
 
   // PvP side placement formula
   const getPvpTeam = (user: string): 'left' | 'right' => {
@@ -950,6 +974,19 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
         onClick={handleShoot}
         className="w-full flex-1 cursor-crosshair relative z-10"
       />
+
+      {/* Connection Lost Notice */}
+      {connectionLost && !gameResult && (
+        <div className="absolute top-14 inset-x-4 z-40 bg-red-950/90 border border-red-500/40 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[10px] font-bold text-red-200">
+          <span>Connexion au serveur perdue.</span>
+          <button
+            onClick={onGameOver}
+            className="px-2 py-1 bg-red-600 hover:bg-red-500 text-white rounded-lg font-orbitron uppercase text-[9px] cursor-pointer"
+          >
+            Quitter
+          </button>
+        </div>
+      )}
 
       {/* Spectator Warning */}
       {isDead && !gameResult && (
