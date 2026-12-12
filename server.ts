@@ -12,6 +12,7 @@ import { createServer as createViteServer } from "vite";
 interface PlayerInfo {
   username: string;
   shipId: string;
+  shipLevel: number;
   isHost: boolean;
   lives: number;
   score: number;
@@ -23,7 +24,9 @@ interface PlayerInfo {
 
 interface Room {
   code: string;
+  roomName: string;
   mode: 'coop' | 'pvp';
+  gameMode: 'infinite' | 'raid';
   players: Map<string, PlayerInfo>;
   status: 'lobby' | 'playing' | 'gameover';
   ipAddress?: string;
@@ -170,14 +173,21 @@ async function startServer() {
     return rawIp.replace(/^::ffff:/, '').trim() || '127.0.0.1';
   }
 
+  function sanitizeRoomName(rawName: unknown, hostName: string): string {
+    const cleaned = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 28);
+    return cleaned || `Salon de ${hostName}`;
+  }
+
   function getOpenRoomsList() {
-    const openRooms: { code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[] = [];
+    const openRooms: { code: string; roomName: string; mode: 'coop' | 'pvp'; gameMode: 'infinite' | 'raid'; hostName: string; playerCount: number }[] = [];
     rooms.forEach((room) => {
       if (room.status === 'lobby' && room.players.size > 0 && room.players.size < 6) {
         const hostPlayer = Array.from(room.players.values()).find((p) => p.isHost) || Array.from(room.players.values())[0];
         openRooms.push({
           code: room.code,
+          roomName: room.roomName,
           mode: room.mode,
+          gameMode: room.gameMode,
           hostName: hostPlayer ? hostPlayer.username : 'Inconnu',
           playerCount: room.players.size,
         });
@@ -186,7 +196,26 @@ async function startServer() {
     return openRooms;
   }
 
-  // Send list of online players and open rooms to everyone in the main lobby (not in a room)
+  function getLocalRoomsList(ipAddress: string) {
+    const localLobbies: { code: string; roomName: string; mode: 'coop' | 'pvp'; gameMode: 'infinite' | 'raid'; hostName: string; playerCount: number }[] = [];
+    if (!ipAddress) return localLobbies;
+    rooms.forEach((room) => {
+      if (room.status === 'lobby' && room.mode === 'coop' && room.ipAddress === ipAddress && room.players.size > 0 && room.players.size < 6) {
+        const hostPlayer = Array.from(room.players.values()).find((p) => p.isHost) || Array.from(room.players.values())[0];
+        localLobbies.push({
+          code: room.code,
+          roomName: room.roomName,
+          mode: room.mode,
+          gameMode: room.gameMode,
+          hostName: hostPlayer ? hostPlayer.username : 'Inconnu',
+          playerCount: room.players.size,
+        });
+      }
+    });
+    return localLobbies;
+  }
+
+  // Send list of online players, open rooms, and local rooms to everyone in the main selection screen
   function broadcastOnlinePlayers() {
     const onlineSet = new Set<string>();
     activeSessions.forEach((session) => {
@@ -207,6 +236,11 @@ async function startServer() {
         session.send({
           type: 'open_rooms',
           rooms: openRooms,
+        });
+        session.send({
+          type: 'local_rooms_discovered',
+          rooms: getLocalRoomsList(session.ipAddress),
+          myIp: session.ipAddress,
         });
       }
     });
@@ -295,9 +329,12 @@ async function startServer() {
       } while (rooms.has(code));
 
       const mode: 'coop' = 'coop';
+      const roomName = sanitizeRoomName(data.roomName, session.username);
       const newRoom: Room = {
         code,
+        roomName,
         mode,
+        gameMode: 'infinite',
         players: new Map(),
         status: 'lobby',
         ipAddress: session.ipAddress
@@ -306,6 +343,7 @@ async function startServer() {
       const hostPlayer: PlayerInfo = {
         username: session.username,
         shipId: data.shipId || 'neon-cyan',
+        shipLevel: Math.max(0, Number(data.shipLevel) || 0),
         isHost: true,
         lives: 3,
         score: 0,
@@ -322,7 +360,9 @@ async function startServer() {
       session.send({
         type: 'room_created',
         code,
+        roomName: newRoom.roomName,
         mode,
+        gameMode: newRoom.gameMode,
         players: Array.from(newRoom.players.values())
       });
 
@@ -333,22 +373,9 @@ async function startServer() {
     if (type === 'discover_local_rooms') {
       if (!session.username || !session.ipAddress) return;
 
-      const localLobbies: any[] = [];
-      rooms.forEach((room) => {
-        if (room.status === 'lobby' && room.mode === 'coop' && room.ipAddress === session.ipAddress && room.players.size < 6) {
-          const hostPlayer = Array.from(room.players.values()).find((p) => p.isHost);
-          localLobbies.push({
-            code: room.code,
-            mode: room.mode,
-            hostName: hostPlayer ? hostPlayer.username : 'Inconnu',
-            playerCount: room.players.size
-          });
-        }
-      });
-
       session.send({
         type: 'local_rooms_discovered',
-        rooms: localLobbies,
+        rooms: getLocalRoomsList(session.ipAddress),
         myIp: session.ipAddress
       });
       return;
@@ -378,9 +405,11 @@ async function startServer() {
 
       if (targetRoom) {
         const room = targetRoom;
+        const guestLevel = Math.max(0, Number(data.shipLevel) || 0);
         const newPlayer: PlayerInfo = {
           username: session.username,
           shipId: data.shipId || 'neon-cyan',
+          shipLevel: guestLevel,
           isHost: false,
           lives: 3,
           score: 0,
@@ -391,6 +420,9 @@ async function startServer() {
         };
 
         room.players.set(session.username, newPlayer);
+        if (guestLevel < 2) {
+          room.gameMode = 'infinite';
+        }
         session.roomCode = room.code;
 
         const playersList = Array.from(room.players.values());
@@ -398,9 +430,11 @@ async function startServer() {
           if (client.roomCode === room.code && client !== session && client.isOpen()) {
             client.send({
               type: 'player_joined',
+              roomName: room.roomName,
               players: playersList,
               newPlayer: session.username,
-              mode: room.mode
+              mode: room.mode,
+              gameMode: room.gameMode
             });
           }
         });
@@ -408,7 +442,9 @@ async function startServer() {
         session.send({
           type: 'room_created',
           code: room.code,
+          roomName: room.roomName,
           mode: room.mode,
+          gameMode: room.gameMode,
           players: playersList,
           isAutoWifi: true
         });
@@ -425,9 +461,12 @@ async function startServer() {
         } while (rooms.has(code));
 
         const mode: 'coop' = 'coop';
+        const roomName = sanitizeRoomName(data.roomName, session.username);
         const newRoom: Room = {
           code,
+          roomName,
           mode,
+          gameMode: 'infinite',
           players: new Map(),
           status: 'lobby',
           ipAddress: session.ipAddress
@@ -436,6 +475,7 @@ async function startServer() {
         const hostPlayer: PlayerInfo = {
           username: session.username,
           shipId: data.shipId || 'neon-cyan',
+          shipLevel: Math.max(0, Number(data.shipLevel) || 0),
           isHost: true,
           lives: 3,
           score: 0,
@@ -452,7 +492,9 @@ async function startServer() {
         session.send({
           type: 'room_created',
           code,
+          roomName: newRoom.roomName,
           mode,
+          gameMode: newRoom.gameMode,
           players: Array.from(newRoom.players.values()),
           isAutoWifi: true
         });
@@ -495,9 +537,11 @@ async function startServer() {
       }
 
       const existingPlayer = room.players.get(session.username);
+      const guestLevel = Math.max(0, Number(data.shipLevel ?? existingPlayer?.shipLevel) || 0);
       const newPlayer: PlayerInfo = {
         username: session.username,
         shipId: data.shipId || existingPlayer?.shipId || 'neon-cyan',
+        shipLevel: guestLevel,
         isHost: existingPlayer?.isHost ?? false,
         lives: 3,
         score: 0,
@@ -508,6 +552,9 @@ async function startServer() {
       };
 
       room.players.set(session.username, newPlayer);
+      if (guestLevel < 2) {
+        room.gameMode = 'infinite';
+      }
       session.roomCode = code;
 
       const playersList = Array.from(room.players.values());
@@ -515,7 +562,9 @@ async function startServer() {
       session.send({
         type: 'room_joined',
         code,
+        roomName: room.roomName,
         mode: room.mode,
+        gameMode: room.gameMode,
         players: playersList
       });
 
@@ -523,14 +572,38 @@ async function startServer() {
         if (client.roomCode === code && client !== session && client.isOpen()) {
           client.send({
             type: 'player_joined',
+            roomName: room.roomName,
             players: playersList,
             newPlayer: session.username,
-            mode: room.mode
+            mode: room.mode,
+            gameMode: room.gameMode
           });
         }
       });
 
       broadcastOnlinePlayers();
+      return;
+    }
+
+    if (type === 'set_room_game_mode') {
+      if (!session.roomCode || !session.username) return;
+      const room = rooms.get(session.roomCode);
+      if (!room) return;
+      const hostPlayer = room.players.get(session.username);
+      if (!hostPlayer || !hostPlayer.isHost) return;
+
+      const requested = data.gameMode === 'raid' ? 'raid' : 'infinite';
+      const allLv2 = Array.from(room.players.values()).every((p) => (p.shipLevel ?? 0) >= 2);
+      room.gameMode = requested === 'raid' && allLv2 ? 'raid' : 'infinite';
+
+      activeSessions.forEach((client) => {
+        if (client.roomCode === session.roomCode && client.isOpen()) {
+          client.send({
+            type: 'room_mode_changed',
+            gameMode: room.gameMode,
+          });
+        }
+      });
       return;
     }
 
@@ -546,6 +619,7 @@ async function startServer() {
             type: 'invited',
             host: session.username,
             code: session.roomCode,
+            roomName: room.roomName,
             mode: room.mode
           });
         }
@@ -561,14 +635,18 @@ async function startServer() {
       const hostPlayer = room.players.get(session.username);
       if (!hostPlayer || !hostPlayer.isHost) return;
 
-      room.status = 'playing';
       const playersList = Array.from(room.players.values());
+      const allLv2 = playersList.every((p) => (p.shipLevel ?? 0) >= 2);
+      const desiredGameMode = data.gameMode === 'raid' ? 'raid' : (data.gameMode === 'infinite' ? 'infinite' : room.gameMode);
+      room.gameMode = desiredGameMode === 'raid' && allLv2 ? 'raid' : 'infinite';
+      room.status = 'playing';
 
       activeSessions.forEach((client) => {
         if (client.roomCode === session.roomCode && client.isOpen()) {
           client.send({
             type: 'game_started',
             mode: room.mode,
+            gameMode: room.gameMode,
             code: room.code,
             players: playersList
           });

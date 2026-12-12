@@ -5,13 +5,15 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Users, X, Plus, Key, LogIn, Sparkles, Send, Shield, Zap, AlertCircle, HelpCircle, RefreshCw, Wifi, Radio } from 'lucide-react';
+import { Users, X, Plus, Key, LogIn, Sparkles, Send, Shield, Zap, AlertCircle, HelpCircle, RefreshCw, Wifi, Radio, Infinity as InfinityIcon, Skull } from 'lucide-react';
+import { GameMode } from '../types';
 import { playSound } from '../utils/audio';
 import { createPeerJsMultiplayerSocket } from '../utils/peerMultiplayer';
 
 interface PlayerInfo {
   username: string;
   shipId: string;
+  shipLevel?: number;
   isHost: boolean;
   lives: number;
   score: number;
@@ -23,30 +25,42 @@ interface PlayerInfo {
 interface MultiplayerMenuProps {
   username: string;
   selectedShipId: string;
+  shipUpgradeLevel: number;
   onClose: () => void;
-  onStartMultiplayerGame: (mode: 'coop' | 'pvp', roomCode: string, isHost: boolean, players: PlayerInfo[], ws: WebSocket) => void;
+  onStartMultiplayerGame: (
+    mode: 'coop' | 'pvp',
+    roomCode: string,
+    isHost: boolean,
+    players: PlayerInfo[],
+    ws: WebSocket,
+    gameMode: GameMode
+  ) => void;
 }
 
 export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   username,
   selectedShipId,
+  shipUpgradeLevel,
   onClose,
   onStartMultiplayerGame,
 }) => {
   const [activePane, setActivePane] = useState<'selection' | 'lobby'>('selection');
   const [gameMode, setGameMode] = useState<'coop' | 'pvp'>('coop');
+  const [coopGameMode, setCoopGameMode] = useState<GameMode>('infinite');
   const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [roomNameInput, setRoomNameInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('Connexion au serveur...');
   const [connectionState, setConnectionState] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting');
   
   // Real-time states
   const [onlinePlayers, setOnlinePlayers] = useState<string[]>([]);
-  const [openRooms, setOpenRooms] = useState<{ code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[]>([]);
+  const [openRooms, setOpenRooms] = useState<{ code: string; roomName?: string; mode: 'coop' | 'pvp'; gameMode?: GameMode; hostName: string; playerCount: number }[]>([]);
   const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [roomName, setRoomName] = useState<string | null>(null);
   const [roomPlayers, setRoomPlayers] = useState<PlayerInfo[]>([]);
-  const [invitations, setInvitations] = useState<{ host: string; code: string; mode: 'coop' | 'pvp' }[]>([]);
-  const [discoveredLanRooms, setDiscoveredLanRooms] = useState<{ code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[]>([]);
+  const [invitations, setInvitations] = useState<{ host: string; code: string; roomName?: string; mode: 'coop' | 'pvp' }[]>([]);
+  const [discoveredLanRooms, setDiscoveredLanRooms] = useState<{ code: string; roomName?: string; mode: 'coop' | 'pvp'; gameMode?: GameMode; hostName: string; playerCount: number }[]>([]);
   const [isCloudP2PMode, setIsCloudP2PMode] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -55,6 +69,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   const authConfirmedRef = useRef(false);
   const roomCodeRef = useRef<string | null>(null);
   const roomPlayersRef = useRef<PlayerInfo[]>([]);
+  const coopGameModeRef = useRef<GameMode>('infinite');
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -126,8 +141,18 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
             roomCodeRef.current = null;
             roomPlayersRef.current = [];
             setRoomCode(null);
+            setRoomName(null);
             setRoomPlayers([]);
             setActivePane('selection');
+          }
+          if (targetSocket.readyState === WebSocket.OPEN) {
+            try {
+              targetSocket.send(JSON.stringify({ type: 'get_online_players' }));
+              targetSocket.send(JSON.stringify({ type: 'get_open_rooms' }));
+              targetSocket.send(JSON.stringify({ type: 'discover_local_rooms' }));
+            } catch {
+              // Ignore transient send errors
+            }
           }
           break;
         }
@@ -143,21 +168,31 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
         case 'room_created':
         case 'room_joined': {
           const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
-          roomCodeRef.current = data.code || null;
+          const nextCoopMode: GameMode = data.gameMode === 'raid' ? 'raid' : 'infinite';
+          const hostName = nextPlayers.find((p) => p.isHost)?.username || 'Inconnu';
+          const resolvedRoomName = String(data.roomName || '').trim() || `Salon de ${hostName}`;
+          const resolvedCode = String(data.code || '').toUpperCase().trim() || null;
+          roomCodeRef.current = resolvedCode;
           roomPlayersRef.current = nextPlayers;
-          setRoomCode(data.code || null);
+          coopGameModeRef.current = nextCoopMode;
+          setRoomCode(resolvedCode);
+          if (resolvedCode) {
+            setRoomCodeInput(resolvedCode);
+          }
+          setRoomName(resolvedRoomName);
           setRoomPlayers(nextPlayers);
+          setCoopGameMode(nextCoopMode);
           setGameMode('coop');
           setActivePane('lobby');
           setErrorMsg('');
           if (data.type === 'room_created') {
             setStatusMsg(
               data.isAutoWifi
-                ? `📡 Connecté au réseau local (Hôte : ${nextPlayers.find((p) => p.isHost)?.username || 'Inconnu'})`
-                : `Salon créé : CODE ${data.code}`
+                ? `📡 Connecté au réseau local (${resolvedRoomName})`
+                : `Salon « ${resolvedRoomName} » créé : CODE ${resolvedCode}`
             );
           } else {
-            setStatusMsg(`Salon rejoint : CODE ${data.code}`);
+            setStatusMsg(`Salon « ${resolvedRoomName} » rejoint : CODE ${resolvedCode}`);
           }
           playSound('powerup');
           break;
@@ -169,8 +204,14 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
         case 'player_joined': {
           const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
+          const nextCoopMode: GameMode = data.gameMode === 'raid' ? 'raid' : 'infinite';
           roomPlayersRef.current = nextPlayers;
+          coopGameModeRef.current = nextCoopMode;
+          if (data.roomName) {
+            setRoomName(String(data.roomName));
+          }
           setRoomPlayers(nextPlayers);
+          setCoopGameMode(nextCoopMode);
           setStatusMsg(`${data.newPlayer} a rejoint le salon !`);
           playSound('collect');
           break;
@@ -185,11 +226,27 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
           break;
         }
 
+        case 'room_mode_changed': {
+          const nextCoopMode: GameMode = data.gameMode === 'raid' ? 'raid' : 'infinite';
+          coopGameModeRef.current = nextCoopMode;
+          setCoopGameMode(nextCoopMode);
+          playSound('collect');
+          break;
+        }
+
         case 'invited':
           setInvitations((prev) => {
             if (prev.some((inv) => inv.code === data.code)) return prev;
             playSound('powerup');
-            return [...prev, { host: data.host, code: data.code, mode: data.mode === 'pvp' ? 'pvp' : 'coop' }];
+            return [
+              ...prev,
+              {
+                host: data.host,
+                code: data.code,
+                roomName: data.roomName,
+                mode: data.mode === 'pvp' ? 'pvp' : 'coop',
+              },
+            ];
           });
           break;
 
@@ -204,12 +261,13 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                 ? data.players
                 : roomPlayersRef.current;
             const amIHost = finalPlayers.some((p) => p.username === username && p.isHost);
+            const finalGameMode: GameMode = data.gameMode === 'raid' ? 'raid' : coopGameModeRef.current;
 
             (wsRef.current as unknown as { __setFastPoll?: (fast: boolean) => void }).__setFastPoll?.(true);
             wsRef.current.onmessage = null;
             wsRef.current.onerror = null;
             wsRef.current.onclose = null;
-            onStartMultiplayerGame('coop', finalCode, amIHost, finalPlayers, wsRef.current);
+            onStartMultiplayerGame('coop', finalCode, amIHost, finalPlayers, wsRef.current, finalGameMode);
           }
           break;
         }
@@ -595,21 +653,22 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     };
   }, [username]);
 
-  // Auto-scan for active games on the local network & refresh open online rooms
+  // Auto-scan for active games on the local network & automatically refresh open online rooms
   useEffect(() => {
-    if (activePane !== 'selection') return;
-    
+    if (activePane !== 'selection' || connectionState !== 'connected') return;
+
     const triggerScan = () => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'discover_local_rooms' }));
         wsRef.current.send(JSON.stringify({ type: 'get_open_rooms' }));
+        wsRef.current.send(JSON.stringify({ type: 'get_online_players' }));
       }
     };
 
     triggerScan();
-    const intervalId = setInterval(triggerScan, 4000);
+    const intervalId = setInterval(triggerScan, 1500);
     return () => clearInterval(intervalId);
-  }, [activePane]);
+  }, [activePane, connectionState]);
 
   // Action: Connect via local wifi/hotspot automatically
   const handleAutoConnectLocal = () => {
@@ -620,11 +679,14 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     setErrorMsg('');
     setStatusMsg('Recherche et connexion automatique réseau local...');
     playSound('collect');
-    
+    const chosenRoomName = roomNameInput.trim() || `Salon de ${username}`;
+
     wsRef.current.send(JSON.stringify({
       type: 'join_or_create_local',
       mode: 'coop',
-      shipId: selectedShipId
+      roomName: chosenRoomName,
+      shipId: selectedShipId,
+      shipLevel: shipUpgradeLevel,
     }));
   };
 
@@ -635,16 +697,23 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
       return;
     }
     setErrorMsg('');
+    const chosenRoomName = roomNameInput.trim() || `Salon de ${username}`;
+    setStatusMsg(`Création du salon « ${chosenRoomName} » en cours...`);
     wsRef.current.send(JSON.stringify({
       type: 'create_room',
       mode: 'coop',
-      shipId: selectedShipId
+      roomName: chosenRoomName,
+      shipId: selectedShipId,
+      shipLevel: shipUpgradeLevel,
     }));
   };
 
-  // Action: Join Room (waits for server confirmation via room_joined)
+  // Action: Join Room (auto-fills code input when triggered from room list, waits for room_joined)
   const handleJoinRoom = (codeToJoin?: string) => {
     const targetCode = (codeToJoin || roomCodeInput).toUpperCase().trim();
+    if (codeToJoin) {
+      setRoomCodeInput(targetCode);
+    }
     if (!targetCode) {
       setErrorMsg('Veuillez entrer un code de salon.');
       return;
@@ -658,7 +727,8 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     wsRef.current.send(JSON.stringify({
       type: 'join_room',
       code: targetCode,
-      shipId: selectedShipId
+      shipId: selectedShipId,
+      shipLevel: shipUpgradeLevel,
     }));
   };
 
@@ -674,13 +744,14 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   };
 
   // Action: Accept Invite
-  const handleAcceptInvite = (inv: { host: string; code: string; mode: 'coop' | 'pvp' }) => {
+  const handleAcceptInvite = (inv: { host: string; code: string; roomName?: string; mode: 'coop' | 'pvp' }) => {
     setInvitations((prev) => prev.filter((i) => i.code !== inv.code));
     if (inv.mode === 'pvp') {
       setErrorMsg('Le mode Affrontement (PvP) est Coming Soon.');
       return;
     }
     setGameMode('coop');
+    setRoomCodeInput(inv.code);
     handleJoinRoom(inv.code);
   };
 
@@ -690,11 +761,26 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     playSound('collect');
   };
 
+  // Action: Select Coop Level Mode (Host only, Raid requires all ships Lv2+)
+  const handleSelectCoopMode = (nextMode: GameMode) => {
+    if (!isMeHost || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    if (nextMode === 'raid' && !allShipsRaidReady) return;
+    coopGameModeRef.current = nextMode;
+    setCoopGameMode(nextMode);
+    playSound('collect');
+    wsRef.current.send(JSON.stringify({
+      type: 'set_room_game_mode',
+      gameMode: nextMode,
+    }));
+  };
+
   // Action: Start Game (Host only)
   const handleStartGame = () => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !roomCode) return;
+    const finalMode: GameMode = allShipsRaidReady && coopGameMode === 'raid' ? 'raid' : 'infinite';
     wsRef.current.send(JSON.stringify({
-      type: 'start_game'
+      type: 'start_game',
+      gameMode: finalMode,
     }));
   };
 
@@ -707,8 +793,12 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     }
     roomCodeRef.current = null;
     roomPlayersRef.current = [];
+    coopGameModeRef.current = 'infinite';
     setRoomCode(null);
+    setRoomName(null);
+    setRoomCodeInput('');
     setRoomPlayers([]);
+    setCoopGameMode('infinite');
     setActivePane('selection');
     setErrorMsg('');
     playSound('collect');
@@ -716,6 +806,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
   const currentHost = roomPlayers.find((p) => p.isHost);
   const isMeHost = currentHost?.username === username;
+  const allShipsRaidReady = roomPlayers.length > 0 && roomPlayers.every((p) => (p.shipLevel ?? 0) >= 2);
 
   return (
     <div className="absolute inset-0 bg-slate-950/95 z-40 flex flex-col justify-between p-6 font-rajdhani overflow-y-auto">
@@ -801,9 +892,11 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                       className="bg-gradient-to-r from-yellow-950/45 to-slate-900 border border-yellow-500/35 p-3 rounded-2xl flex justify-between items-center shadow-lg shadow-yellow-500/5 animate-bounce"
                     >
                       <div className="text-left">
-                        <span className="text-yellow-400 font-bold font-orbitron text-xs">👤 {inv.host}</span>
+                        <span className="text-yellow-400 font-bold font-orbitron text-xs">
+                          🚀 {inv.roomName || `Salon de ${inv.host}`}
+                        </span>
                         <span className="text-slate-400 text-[10px] block font-semibold mt-0.5">
-                          Mode: {inv.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} (Code: {inv.code})
+                          Hôte : {inv.host} • {inv.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} (Code: {inv.code})
                         </span>
                       </div>
                       <div className="flex gap-2">
@@ -831,6 +924,20 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                   <Plus className="w-3.5 h-3.5 text-cyan-400" />
                   1. Créer un salon de combat
                 </span>
+
+                <div>
+                  <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block mb-1">
+                    Nom du salon (pour que vos amis vous reconnaissent)
+                  </label>
+                  <input
+                    type="text"
+                    value={roomNameInput}
+                    onChange={(e) => setRoomNameInput(e.target.value)}
+                    placeholder={`Salon de ${username}`}
+                    maxLength={28}
+                    className="w-full bg-slate-950 border-2 border-slate-800 focus:border-cyan-500/70 text-white rounded-xl px-3 py-2 text-sm focus:outline-none transition-all font-rajdhani font-bold placeholder:text-slate-600"
+                  />
+                </div>
 
                 {/* Mode Selector */}
                 <div className="grid grid-cols-2 gap-2">
@@ -864,6 +971,68 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                 </button>
               </div>
 
+              {/* Box 2b: Open Online Rooms (Auto-refreshed live list) */}
+              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-left space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-amber-400 font-black uppercase tracking-widest flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    Salons ouverts ({openRooms.length})
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="flex items-center gap-1 text-[9px] text-emerald-400 font-orbitron font-bold uppercase tracking-wider">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      Auto
+                    </span>
+                    <button
+                      onClick={() => {
+                        playSound('collect');
+                        if (wsRef.current?.readyState === WebSocket.OPEN) {
+                          wsRef.current.send(JSON.stringify({ type: 'get_open_rooms' }));
+                        }
+                      }}
+                      className="text-[9px] text-slate-400 hover:text-cyan-300 font-orbitron uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Actualiser
+                    </button>
+                  </div>
+                </div>
+
+                {openRooms.length === 0 ? (
+                  <div className="bg-slate-950/50 border border-slate-850 p-2.5 rounded-xl text-center text-[10px] text-slate-500 font-medium">
+                    Aucun salon ouvert pour le moment. Dès qu'un ami crée un salon, il apparaît automatiquement ici !
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-[150px] overflow-y-auto">
+                    {openRooms.map((openRoom) => (
+                      <div
+                        key={openRoom.code}
+                        className="bg-slate-950/85 border border-amber-500/25 p-2.5 rounded-xl flex justify-between items-center gap-2"
+                      >
+                        <div className="text-left min-w-0">
+                          <span className="text-white text-xs font-orbitron font-black block truncate">
+                            🚀 {openRoom.roomName || `Salon de ${openRoom.hostName}`}
+                          </span>
+                          <span className="text-slate-400 text-[9.5px] block">
+                            👤 {openRoom.hostName} • <span className="text-cyan-400 font-orbitron">{openRoom.code}</span> • {openRoom.playerCount}/6 pilotes
+                          </span>
+                        </div>
+                        <button
+                          onClick={() => {
+                            playSound('collect');
+                            setRoomCodeInput(openRoom.code);
+                            handleJoinRoom(openRoom.code);
+                          }}
+                          className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-orbitron font-black text-[9.5px] px-3 py-1.5 rounded-lg uppercase tracking-wider cursor-pointer shrink-0"
+                        >
+                          Rejoindre
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Box 2: Join with Code */}
               <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-left space-y-3">
                 <span className="text-[10px] text-emerald-400 font-black uppercase tracking-widest block flex items-center gap-1">
@@ -890,63 +1059,6 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                 </div>
               </div>
 
-              {/* Box 2b: Open Online Rooms */}
-              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-left space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-amber-400 font-black uppercase tracking-widest flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    Salons ouverts en ligne ({openRooms.length})
-                  </span>
-                  <button
-                    onClick={() => {
-                      playSound('collect');
-                      if (wsRef.current?.readyState === WebSocket.OPEN) {
-                        wsRef.current.send(JSON.stringify({ type: 'get_open_rooms' }));
-                      }
-                    }}
-                    className="text-[9px] text-slate-400 hover:text-cyan-300 font-orbitron uppercase tracking-wider flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    Actualiser
-                  </button>
-                </div>
-
-                {openRooms.length === 0 ? (
-                  <div className="bg-slate-950/50 border border-slate-850 p-2.5 rounded-xl text-center text-[10px] text-slate-500 font-medium">
-                    {isCloudP2PMode
-                      ? 'Mode Cloud Vercel P2P actif : créez un salon ci-dessus puis partagez son Code à 5 caractères !'
-                      : 'Aucun salon ouvert pour le moment. Créez-en un ci-dessus !'}
-                  </div>
-                ) : (
-                  <div className="space-y-1.5 max-h-[130px] overflow-y-auto">
-                    {openRooms.map((openRoom) => (
-                      <div
-                        key={openRoom.code}
-                        className="bg-slate-950/85 border border-amber-500/20 p-2.5 rounded-xl flex justify-between items-center"
-                      >
-                        <div className="text-left">
-                          <span className="text-white text-xs font-bold block">
-                            👤 {openRoom.hostName} <span className="text-cyan-400 font-orbitron text-[10px]">({openRoom.code})</span>
-                          </span>
-                          <span className="text-slate-400 text-[9.5px] block">
-                            {openRoom.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} • {openRoom.playerCount}/6 pilotes
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => {
-                            playSound('collect');
-                            handleJoinRoom(openRoom.code);
-                          }}
-                          className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-orbitron font-black text-[9.5px] px-3 py-1.5 rounded-lg uppercase tracking-wider cursor-pointer"
-                        >
-                          Rejoindre
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
               {/* Box 3: Wi-Fi / Hotspot Auto Matchmaker */}
               <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-cyan-950/15 border border-cyan-500/30 p-4 rounded-2xl text-left space-y-3 relative overflow-hidden">
                 <div className="absolute top-2.5 right-2.5 flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-[7px] font-orbitron font-black tracking-widest animate-pulse">
@@ -962,7 +1074,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                   <p className="font-semibold text-cyan-500 mb-1">Pas d'Internet ? Utilisez la connexion directe :</p>
                   <p>1. <strong className="text-white">Activez votre Hotspot</strong> (Point d'accès mobile).</p>
                   <p>2. Demandez à votre ami de <strong className="text-white">s'y connecter en Wi-Fi</strong>.</p>
-                  <p>3. Lancez la partie ou scannez le QR Code (Auto-détection) !</p>
+                  <p>3. Lancez la partie ou rejoignez un salon détecté automatiquement !</p>
                 </div>
 
                 {/* Discovered Lan Rooms Area */}
@@ -975,20 +1087,23 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                     {discoveredLanRooms.map((lanRoom) => (
                       <div
                         key={lanRoom.code}
-                        className="bg-slate-950/80 border border-cyan-500/20 p-2 rounded-xl flex justify-between items-center animate-fade-in"
+                        className="bg-slate-950/80 border border-cyan-500/20 p-2 rounded-xl flex justify-between items-center gap-2 animate-fade-in"
                       >
-                        <div className="text-left">
-                          <span className="text-white text-xs font-bold">👤 Hôte : {lanRoom.hostName}</span>
-                          <span className="text-slate-500 text-[9px] block">
-                            Mode: {lanRoom.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} • {lanRoom.playerCount}/6 pilotes
+                        <div className="text-left min-w-0">
+                          <span className="text-white text-xs font-orbitron font-bold block truncate">
+                            🚀 {lanRoom.roomName || `Salon de ${lanRoom.hostName}`}
+                          </span>
+                          <span className="text-slate-400 text-[9px] block">
+                            👤 {lanRoom.hostName} • {lanRoom.code} • {lanRoom.playerCount}/6 pilotes
                           </span>
                         </div>
                         <button
                           onClick={() => {
                             playSound('collect');
+                            setRoomCodeInput(lanRoom.code);
                             handleJoinRoom(lanRoom.code);
                           }}
-                          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-orbitron font-black text-[9px] px-2.5 py-1 rounded-lg uppercase transition-all tracking-wider cursor-pointer"
+                          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-orbitron font-black text-[9px] px-2.5 py-1 rounded-lg uppercase transition-all tracking-wider cursor-pointer shrink-0"
                         >
                           Rejoindre
                         </button>
@@ -1017,7 +1132,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                   👤 VOTRE COMPTE PILOTE : <span className="text-cyan-400 font-orbitron font-black">{username}</span>
                 </span>
                 <span className="text-[9px] text-slate-600 block mt-1">
-                  Vous apparaissez connecté en ligne pour vos amis. Vous pouvez attendre une invitation sur cet écran.
+                  Vous apparaissez connecté en ligne pour vos amis. Les salons ouverts s'actualisent automatiquement.
                 </span>
               </div>
             </motion.div>
@@ -1034,13 +1149,19 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                 <div className="absolute top-2 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-[8px] font-orbitron font-black uppercase">
                   {gameMode === 'coop' ? '🤝 COOPÉRATIF' : '⚔️ AFFRONTEMENT (PVP)'}
                 </div>
+
+                {roomName && (
+                  <div className="text-sm font-orbitron font-black text-white tracking-wide pt-1">
+                    🚀 {roomName}
+                  </div>
+                )}
                 
                 <span className="text-slate-500 text-[10px] font-black uppercase tracking-widest block">CODE DU SALON</span>
                 <h3 className="font-orbitron font-black text-4xl text-cyan-400 tracking-widest select-all uppercase">
                   {roomCode}
                 </h3>
                 <span className="text-[9.5px] text-slate-400 font-medium block">
-                  Donnez ce code à vos amis pour qu'ils puissent vous rejoindre, ou invitez-les directement ci-dessous !
+                  Votre salon apparaît automatiquement dans la liste des salons ouverts (et vos amis peuvent aussi utiliser ce code).
                 </span>
               </div>
 
@@ -1067,13 +1188,70 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                           <span className="bg-amber-500/15 text-yellow-500 border border-yellow-500/20 px-1.5 py-0.5 rounded text-[8px] font-bold font-orbitron">HÔTE</span>
                         )}
                       </div>
-                      <div className="text-[9px] text-slate-500 font-semibold uppercase tracking-wider bg-slate-900 px-2 py-0.5 rounded">
-                        Vaisseau: {player.shipId.split('-').join(' ')}
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] text-slate-400 font-semibold uppercase tracking-wider bg-slate-900 px-2 py-0.5 rounded">
+                          {player.shipId.split('-').join(' ')}
+                        </span>
+                        <span
+                          className={`text-[9px] font-orbitron font-bold px-1.5 py-0.5 rounded ${
+                            (player.shipLevel ?? 0) >= 2
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-slate-900 text-slate-500 border border-slate-800'
+                          }`}
+                        >
+                          Lv{player.shipLevel ?? 0}
+                        </span>
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
+
+              {/* Niveau / Mode Coop Selector (Raid only appears when all pilots' ships are Lv2+) */}
+              {allShipsRaidReady && (
+                <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-cyan-400 font-black uppercase tracking-widest">
+                      Niveau du vol Coop
+                    </span>
+                    <span className="text-[9px] text-emerald-400 font-orbitron font-bold">
+                      Tous Lv2+ • Raid débloqué
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={!isMeHost}
+                      onClick={() => handleSelectCoopMode('infinite')}
+                      className={`py-2.5 px-3 rounded-xl border font-orbitron font-black text-[11px] flex flex-col items-center gap-1 transition-all ${
+                        coopGameMode === 'infinite'
+                          ? 'bg-cyan-950/50 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.18)]'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                      } ${isMeHost ? 'cursor-pointer' : 'cursor-default opacity-85'}`}
+                    >
+                      <InfinityIcon className="w-4 h-4 text-cyan-400" />
+                      <span>Infini</span>
+                      <span className="text-[8px] font-rajdhani font-semibold opacity-75">Classique</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!isMeHost}
+                      onClick={() => handleSelectCoopMode('raid')}
+                      className={`py-2.5 px-3 rounded-xl border font-orbitron font-black text-[11px] flex flex-col items-center gap-1 transition-all ${
+                        coopGameMode === 'raid'
+                          ? 'bg-red-950/50 border-red-500 text-red-300 shadow-[0_0_12px_rgba(239,68,68,0.22)]'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                      } ${isMeHost ? 'cursor-pointer' : 'cursor-default opacity-85'}`}
+                    >
+                      <Skull className="w-4 h-4 text-red-400" />
+                      <span>Raid</span>
+                      <span className="text-[8px] font-rajdhani font-semibold text-amber-400">Survie extrême</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Invite Online Friends Panel (Host only, and if there are online users) */}
               {isMeHost && (
@@ -1152,10 +1330,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
               {/* Multi-player setup rules summary */}
               <div className="p-2 bg-slate-950/45 border border-slate-900 rounded-lg text-[8.5px] text-slate-500 leading-relaxed text-center">
-                💡 {gameMode === 'coop' 
-                  ? 'COOPÉRATIF : Tous les pilotes ont 3 vies chacun et se battent côte-à-côte contre les météores et les boss géants. Partagez l’espace !' 
-                  : 'AFFRONTEMENT (PVP) : Divisés de part et d’autre du rideau de protection de 5 plateformes de l’espace. Tirez au travers des ouvertures pour vider les 3 vies de vos rivaux !'
-                }
+                💡 COOPÉRATIF : Retrouvez exactement votre vaisseau, vos améliorations d'Atelier, vos Talents, Power-Ups et Boss du mode Solo !
               </div>
             </motion.div>
           )}

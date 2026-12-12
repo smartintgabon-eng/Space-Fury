@@ -76,6 +76,7 @@ export default function App() {
   const [isMultiplayerOpen, setIsMultiplayerOpen] = useState(false);
   const [multiplayerState, setMultiplayerState] = useState<{
     mode: 'coop' | 'pvp';
+    gameMode: GameMode;
     roomCode: string;
     isHost: boolean;
     players: any[];
@@ -784,19 +785,27 @@ export default function App() {
         {multiplayerState ? (
           <MultiplayerGameCanvas
             mode={multiplayerState.mode}
+            gameMode={multiplayerState.gameMode}
             roomCode={multiplayerState.roomCode}
             isHost={multiplayerState.isHost}
             initialPlayers={multiplayerState.players}
             ws={multiplayerState.ws}
             myUsername={username || 'Pilote'}
-            onGameOver={() => {
+            activeShip={activeShip}
+            upgrades={upgrades}
+            unlockedPowerups={unlockedPowerups}
+            superPowerups={activeSuperPowerups}
+            shipUpgradeLevel={shipUpgrades[activeShip.id] || 0}
+            difficulty="medium"
+            onUpdateStats={handleUpdateStats}
+            onGameOver={(finalScore, finalGems) => {
+              commitRunRewards(finalScore, finalGems);
               if (multiplayerState.ws.readyState === WebSocket.OPEN) {
                 multiplayerState.ws.close();
               }
               setMultiplayerState(null);
               setGameState('menu');
             }}
-            selectedShipId={activeShip.id}
           />
         ) : (
           <GameCanvas
@@ -1142,11 +1151,17 @@ export default function App() {
           <MultiplayerMenu
             username={username}
             selectedShipId={activeShip.id}
+            shipUpgradeLevel={shipUpgrades[activeShip.id] || 0}
             onClose={() => setIsMultiplayerOpen(false)}
-            onStartMultiplayerGame={(mode, roomCode, isHost, players, ws) => {
+            onStartMultiplayerGame={(mode, roomCode, isHost, players, ws, gameMode) => {
+              hasSavedRunRef.current = false;
+              setCurrentScore(0);
+              setCurrentGems(0);
+              setCurrentIntegrity(100);
               setIsMultiplayerOpen(false);
               setMultiplayerState({
                 mode,
+                gameMode,
                 roomCode,
                 isHost,
                 players,
