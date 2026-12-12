@@ -62,6 +62,8 @@ interface Enemy {
   isOrangeGiantBoss?: boolean;
   megaPhaseStartTime?: number;
   isMegaShooting?: boolean;
+  laneIndex?: number;
+  lastSpecialOrdnanceTime?: number;
   isKamikaze?: boolean;
   kamikazeState?: 'descending' | 'locking' | 'charging';
   kamikazeLockTime?: number;
@@ -173,7 +175,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const lastRaidKamikazeFlankTime = useRef(0);
   const lastClassicKamikazeTime = useRef(0);
   const lastClassicBossMineTime = useRef(0);
+  const empDamageAccumRef = useRef(0);
   const isEmpJammedRef = useRef(false);
+  const classicCyclePhaseRef = useRef<'escalation' | 'climax_hold' | 'quiet_pause'>('escalation');
+  const classicQuietTimerRef = useRef(0);
+  const classicMediumBossCountRef = useRef(0);
+  const classicCycleStageTimeRef = useRef(0);
+  const lastClassicMediumBossTime = useRef(0);
   
   // Timers and counters
   const score = useRef(0);
@@ -197,6 +205,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   
   // Active power-up duration tickers (milliseconds remaining)
   const powerupShield = useRef(0);
+  const powerupShieldTotalRef = useRef(0);
   const powerupMagnet = useRef(0);
   const powerupSlowMo = useRef(0);
   const powerupShoot = useRef(0);
@@ -241,6 +250,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       score.current = 0;
       runGems.current = 0;
       powerupShield.current = 0;
+      powerupShieldTotalRef.current = 0;
       powerupMagnet.current = 0;
       powerupSlowMo.current = 0;
       powerupShoot.current = 0;
@@ -269,7 +279,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       lastRaidKamikazeFlankTime.current = 0;
       lastClassicKamikazeTime.current = 0;
       lastClassicBossMineTime.current = 0;
+      empDamageAccumRef.current = 0;
       isEmpJammedRef.current = false;
+      classicCyclePhaseRef.current = 'escalation';
+      classicQuietTimerRef.current = 0;
+      classicMediumBossCountRef.current = 0;
+      classicCycleStageTimeRef.current = 0;
+      lastClassicMediumBossTime.current = 0;
       
       gameTimer.current = 0;
       lastSpawnTime.current = 0;
@@ -366,60 +382,47 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     difficultyRef.current = difficulty;
   }, [difficulty]);
 
-  // Dynamic multipliers based on SpaceFury workshop levels (severely reduced -60% in Raid mode)
+  // Dynamic multipliers based on SpaceFury workshop levels (identical across Classic and Raid)
   const getPowerUpDuration = (type: keyof UpgradesState, baseMs: number) => {
     const lvl = upgradesRef.current[type]?.duration || 1;
-    const classicMs = baseMs + (lvl - 1) * 1600;
-    return gameModeRef.current === 'raid' ? Math.round(classicMs * 0.40) : classicMs;
+    return baseMs + (lvl - 1) * 1600;
   };
 
+  const isSuperShieldInvulnerable = () =>
+    powerupShield.current > 0 &&
+    superPowerupsRef.current.includes('shield') &&
+    powerupShieldTotalRef.current > 0 &&
+    powerupShield.current > powerupShieldTotalRef.current * 0.25;
+
   const getShieldResistanceDurationDecrease = () => {
-    const lvl = upgradesRef.current.shield?.power || 1;
-    let baseLoss = 10000;
-    switch (lvl) {
-      case 1: baseLoss = 10000; break;
-      case 2: baseLoss = 6000; break;
-      case 3: baseLoss = 4000; break;
-      case 4: baseLoss = 2500; break;
-      case 5: baseLoss = 1500; break;
-      default: baseLoss = 10000; break;
-    }
-    return gameModeRef.current === 'raid' ? Math.round(baseLoss * 1.60) : baseLoss;
+    // Pénalité uniforme de 1 seconde par gros dégât dans les 2 modes
+    return 1000;
   };
 
   const getMagnetRadius = () => {
     const lvl = upgradesRef.current.magnet?.power || 1;
-    const classicRadius = 130 + (lvl - 1) * 35;
-    return gameModeRef.current === 'raid' ? Math.round(classicRadius * 0.40) : classicRadius;
+    return 130 + (lvl - 1) * 35;
   };
 
   const getSlowMoCoefficient = () => {
     const lvl = upgradesRef.current.slowmo?.power || 1;
-    const classicCoeff = Math.max(0.18, 0.38 - (lvl - 1) * 0.05);
-    if (gameModeRef.current === 'raid') {
-      // -60% slowdown effectiveness in Raid
-      return 1 - (1 - classicCoeff) * 0.40;
-    }
-    return classicCoeff;
+    return Math.max(0.18, 0.38 - (lvl - 1) * 0.05);
   };
 
   const getRepairHealPercentage = () => {
     const lvl = upgradesRef.current.repair?.power || 1;
-    const classicHeal = 20 + (lvl - 1) * 5;
-    return gameModeRef.current === 'raid' ? Math.max(5, Math.round(classicHeal * 0.40)) : classicHeal;
+    return 20 + (lvl - 1) * 5;
   };
 
   const getShootInterval = () => {
     const lvl = upgradesRef.current.shoot?.power || 1;
     const classicInterval = Math.max(160, 380 - (lvl - 1) * 55);
-    const baseRaidInterval = gameModeRef.current === 'raid' ? Math.round(classicInterval * 1.45) : classicInterval;
-    return isEmpJammedRef.current ? Math.round(baseRaidInterval * 1.65) : baseRaidInterval;
+    return isEmpJammedRef.current ? Math.round(classicInterval * 1.65) : classicInterval;
   };
 
   const getShootDamage = () => {
     const lvl = upgradesRef.current.shoot?.power || 1;
-    const classicDmg = 25 + (lvl - 1) * 6;
-    return gameModeRef.current === 'raid' ? Math.max(8, Math.round(classicDmg * 0.40)) : classicDmg;
+    return 25 + (lvl - 1) * 6;
   };
 
   // Independent spawn interval in ms per power-up based on its Atelier "Apparition" level (1..5)
@@ -601,6 +604,71 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           decay: Math.random() * 0.04 + 0.02,
         });
       }
+    }
+  };
+
+  // Compute Giant Orange Boss HP so continuous Talent fire eliminates it in ~10s
+  const getOrangeGiantBossHp = () => {
+    const shipId = activeShipRef.current?.id;
+    const superDmg = 250;
+    const fDelay = shipId === 'orion-jet' ? 95 : 140;
+    let dmgPerBurst = superDmg;
+    switch (shipId) {
+      case 'neon-cyan': dmgPerBurst = superDmg * 1.8; break;
+      case 'neon-pink': dmgPerBurst = superDmg * 2.0; break;
+      case 'neon-gold': dmgPerBurst = superDmg * 3.2; break;
+      case 'pinkie-jet': dmgPerBurst = superDmg * 3.1; break;
+      case 'phoenix-vert': dmgPerBurst = superDmg * 4.2; break;
+      case 'eclair-diamant': dmgPerBurst = superDmg * 4.0; break;
+      case 'orion-jet': dmgPerBurst = superDmg * 3.1; break;
+      case 'faucon-4': dmgPerBurst = superDmg * 4.8; break;
+      case 'split-fire': dmgPerBurst = superDmg * 4.0; break;
+      case 'fire-light': dmgPerBurst = superDmg * 5.6; break;
+      default: dmgPerBurst = superDmg; break;
+    }
+    const talentDps = dmgPerBurst * (1000 / fDelay);
+    return Math.round(talentDps * 10);
+  };
+
+  // Spawn 2 Giant Orange Bosses at the climax of Classic cycle and halt further spawns until cleared
+  const triggerClassicTwoOrangeGiants = (timestamp: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const diff = difficultyRef.current;
+    const orangeHp = getOrangeGiantBossHp();
+
+    classicCyclePhaseRef.current = 'climax_hold';
+    bossActive.current = true;
+    enemyWarningText.current = '🔥 ALERTE ROUGE : 2 BOSS GÉANTS ORANGE — PLUS DE RENFORTS !';
+    enemyWarningTimer.current = 5500;
+    playSound('shield_break');
+    setTimeout(() => { playSound('shield_break'); }, 350);
+    setTimeout(() => { playSound('shield_break'); }, 700);
+
+    for (let g = 0; g < 2; g++) {
+      const startX = g === 0 ? canvas.width * 0.30 : canvas.width * 0.70;
+      enemies.current.push({
+        id: `classic_orange_giant_${timestamp}_${g}`,
+        x: startX,
+        y: -180 - g * 90,
+        width: 186,
+        height: 116,
+        vx: (g === 0 ? 1 : -1) * (diff === 'easy' ? 0.75 : (diff === 'medium' ? 0.90 : 1.05)),
+        vy: diff === 'easy' ? 0.44 : (diff === 'medium' ? 0.50 : 0.56),
+        hp: orangeHp,
+        maxHp: orangeHp,
+        color: '#f97316',
+        isBoss: true,
+        lastShotTime: timestamp + 2400 + g * 500,
+        fireInterval: 110,
+        waveOffset: g * Math.PI,
+        isMegaBoss: true,
+        isOrangeGiantBoss: true,
+        megaPhaseStartTime: timestamp + g * 1200,
+        isMegaShooting: true,
+        laneIndex: g,
+        lastSpecialOrdnanceTime: timestamp + 1800 + g * 900,
+      });
     }
   };
 
@@ -827,7 +895,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     }
 
     if (isOrangeGiant) {
-      const orangeHp = megaHp * 2;
+      const orangeHp = getOrangeGiantBossHp();
       enemies.current.push({
         id: `orange_giant_boss_${timestamp}`,
         x: canvas.width / 2,
@@ -847,6 +915,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         isOrangeGiantBoss: true,
         megaPhaseStartTime: timestamp,
         isMegaShooting: true,
+        lastSpecialOrdnanceTime: timestamp + 5200,
       });
     } else {
       enemies.current.push({
@@ -964,7 +1033,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const shipLvl = shipUpgradeLevelRef.current || 0;
     const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
     const hasShield = powerupShield.current > 0;
-    const hasSuperShield = superPowerupsRef.current.includes('shield');
+    const isSuperInvuln = isSuperShieldInvulnerable();
 
     const damageTable = {
       warhead: { direct: 70, pierce: 38, label: 'OGIVE', color: '#ef4444' },
@@ -976,22 +1045,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let appliedDmg = 0;
     let feedbackText = '';
 
-    if (kind === 'torpedo') {
-      // Torpille à impact énorme: perce même le Super Bouclier ET le Talent Bouclier !
-      if (isTalentShield || hasShield) {
-        appliedDmg = damageTable.pierce;
-        feedbackText = `-${appliedDmg}% TORPILLE PERFORANTE !`;
-        if (hasShield && !hasSuperShield) {
-          powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease() * 0.8);
-        }
-        playSound('shield_break');
-      } else {
-        appliedDmg = damageTable.direct;
-        feedbackText = `-${appliedDmg}% IMPACT TORPILLE !`;
-        playSound('shield_break');
-      }
-    } else if (isTalentShield) {
-      // Talent Bouclier bloque ogive / laser destructeur / mine
+    if (isTalentShield || isSuperInvuln) {
+      // Talent Bouclier ou Super Bouclier (pendant ¾ de sa durée) bloque 100% de toutes les armes
       playSound('hit');
       for (let i = 0; i < 12; i++) {
         particles.current.push({
@@ -1006,13 +1061,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         });
       }
       return;
+    } else if (kind === 'torpedo') {
+      if (hasShield) {
+        appliedDmg = damageTable.pierce;
+        feedbackText = `-${appliedDmg}% TORPILLE PERFORANTE !`;
+        powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
+        playSound('shield_break');
+      } else {
+        appliedDmg = damageTable.direct;
+        feedbackText = `-${appliedDmg}% IMPACT TORPILLE !`;
+        playSound('shield_break');
+      }
     } else if (hasShield) {
-      // Ogive, Laser Destructeur et Mine Spatiale infligent de lourds dégâts même face au Super Bouclier
       appliedDmg = damageTable.pierce;
       feedbackText = `-${appliedDmg}% ${damageTable.label} !`;
-      if (!hasSuperShield) {
-        powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease() * 0.75);
-      }
+      powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
       playSound('shield_break');
     } else {
       appliedDmg = damageTable.direct;
@@ -1093,13 +1156,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const shipLvl = shipUpgradeLevelRef.current || 0;
       const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
       const hasShield = powerupShield.current > 0;
-      const hasSuperShield = superPowerupsRef.current.includes('shield');
+      const isSuperInvuln = isSuperShieldInvulnerable();
 
       if (isTalentShield || hasShield) {
-        if (hasShield && !isTalentShield && !hasSuperShield) {
+        if (hasShield && !isTalentShield && !isSuperInvuln) {
           powerupShield.current = Math.max(
             0,
-            powerupShield.current - Math.round(getShieldResistanceDurationDecrease() * 0.95)
+            powerupShield.current - getShieldResistanceDurationDecrease()
           );
         }
         playSound(powerupShield.current <= 0 && !isTalentShield ? 'shield_break' : 'hit');
@@ -1183,23 +1246,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     if (!skipPlayerShockDamage && isPlayingRef.current) {
       const distToShip = Math.hypot(shipPos.current.x - haz.x, shipPos.current.y - haz.y);
-      if (distToShip <= 84) {
+      if (distToShip <= 95) {
         const shipLvl = shipUpgradeLevelRef.current || 0;
         const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
-        const hasShield = powerupShield.current > 0;
-        const hasSuperShield = superPowerupsRef.current.includes('shield');
-        const isRaidMode = gameModeRef.current === 'raid';
+        const isSuperInvuln = isSuperShieldInvulnerable();
 
-        if (!isRaidMode && (isTalentShield || hasShield)) {
-          // Classic mode: high damage WITHOUT piercing shields
-          if (hasShield && !isTalentShield && !hasSuperShield) {
-            powerupShield.current = Math.max(
-              0,
-              powerupShield.current - getShieldResistanceDurationDecrease() * 0.55
-            );
-          }
+        if (isTalentShield || isSuperInvuln) {
+          // Talent Bouclier ou Super Bouclier (¾ durée) bloque 100% de l'explosion de proximité
           playSound('hit');
-          for (let i = 0; i < 10; i++) {
+          for (let i = 0; i < 12; i++) {
             particles.current.push({
               x: shipPos.current.x,
               y: shipPos.current.y,
@@ -1212,20 +1267,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             });
           }
         } else {
-          let shockDmg = 32;
-          if (!isRaidMode) {
-            const diff = difficultyRef.current;
-            shockDmg = diff === 'easy' ? 10 : (diff === 'medium' ? 14 : 18);
-          } else if (isTalentShield) {
-            shockDmg = 12;
-          } else if (hasShield) {
-            shockDmg = hasSuperShield ? 16 : 20;
-            powerupShield.current = Math.max(
-              0,
-              powerupShield.current - getShieldResistanceDurationDecrease() * (hasSuperShield ? 0.55 : 0.75)
-            );
+          // Destruction d'un astéroïde explosif à proximité : -20% HP obligatoire (pénalité 1s si bouclier vulnérable)
+          if (powerupShield.current > 0) {
+            powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
           }
+          const shockDmg = 20;
           integrity.current = Math.max(0, integrity.current - shockDmg);
+          playSound('shield_break');
           particles.current.push({
             x: shipPos.current.x,
             y: shipPos.current.y - 20,
@@ -1381,7 +1429,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const baseMegaHp = (650 + waveNum * 110) * 3;
       if (isOrangeGiant) {
-        const orangeHp = baseMegaHp * 2;
+        const orangeHp = getOrangeGiantBossHp();
         enemies.current.push({
           id: `raid_orange_giant_w${waveNum}_${timestamp}`,
           x: canvas.width / 2,
@@ -1401,6 +1449,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isOrangeGiantBoss: true,
           megaPhaseStartTime: timestamp,
           isMegaShooting: true,
+          lastSpecialOrdnanceTime: timestamp + 3000,
         });
       } else {
         enemies.current.push({
@@ -1617,18 +1666,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     onUpdateStatsRef.current(s, g, i);
   };
 
-  // Trigger Bombe blast: manual-only, repels & eliminates enemies/asteroids/projectiles ahead (10s classic / 15s Raid)
+  // Trigger Bombe blast: manual-only, repels & eliminates enemies/asteroids/projectiles ahead (10s recharge)
   const executeBombBlast = (_source: 'manual' = 'manual') => {
     if (!unlockedPowerupsRef.current.includes('bomb') || bombCooldown.current > 0) return;
-    const isRaid = gameModeRef.current === 'raid';
-    bombCooldown.current = isRaid ? 15000 : 10000;
+    bombCooldown.current = 10000;
     lastShipBombTapRef.current = 0;
     playSound('shield_break');
 
     const px = shipPos.current.x;
     const py = shipPos.current.y;
     const bombPowerLvl = upgradesRef.current?.bomb?.power || 1;
-    const bossBlastDamage = Math.round((140 + (bombPowerLvl - 1) * 70) * (isRaid ? 0.60 : 1.0));
+    const bossBlastDamage = Math.round(140 + (bombPowerLvl - 1) * 70);
 
     bombWaves.current.push({
       x: px,
@@ -1679,20 +1727,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return true;
     });
 
-    // Eliminate normal enemies ahead (damage-based in Raid) and deal heavy damage + pushback to bosses ahead
+    // Eliminate normal enemies ahead and deal heavy damage + pushback to bosses ahead
     enemies.current = enemies.current.filter((en) => {
       const dist = Math.hypot(en.x - px, en.y - py);
       if (en.y <= py + 18 || dist <= 140) {
         if (!en.isBoss) {
-          if (isRaid) {
-            en.hp -= bossBlastDamage;
-            en.y = Math.max(40, en.y - 22);
-            if (en.hp <= 0) {
-              spawnEnemyDefeatLoot(en, true);
-              return false;
-            }
-            return true;
-          }
           spawnEnemyDefeatLoot(en, true);
           return false;
         } else {
@@ -1771,10 +1810,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     syncHudStats(true);
   };
 
-  // Trigger Mine spatiale launch: scatters 4 + (power-1)*2 mines, 15s classic / 22.5s Raid recharge
+  // Trigger Mine spatiale launch: scatters 4 + (power-1)*2 mines, 15s recharge
   const executeSpaceMines = () => {
     if (!unlockedPowerupsRef.current.includes('mine') || mineCooldown.current > 0) return;
-    mineCooldown.current = gameModeRef.current === 'raid' ? 22500 : 15000;
+    mineCooldown.current = 15000;
     playSound('powerup');
 
     const px = shipPos.current.x;
@@ -2188,8 +2227,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           enemyWarningTimer.current -= deltaTime;
         }
 
-        // Infini-only score milestones & spontaneous Mega Raids (Raid mode uses its own wave engine)
-        if (gameModeRef.current !== 'raid') {
+        // Infini-only score milestones & spontaneous Mega Raids (only during escalation phase)
+        if (gameModeRef.current !== 'raid' && classicCyclePhaseRef.current === 'escalation') {
           if (score.current >= nextMegaraidScore.current) {
             triggerMegaRaidEvent(timestamp);
             nextMegaraidScore.current = Math.max(nextMegaraidScore.current + 13300, Math.floor(score.current / 13300) * 13300 + 13300);
@@ -2287,11 +2326,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.font = 'bold 10px "Orbitron", sans-serif';
             ctx.textAlign = 'center';
             ctx.fillStyle = '#67e8f9';
-            ctx.fillText('⚡ ZONE EMP', zone.x, zone.y - zone.radius + 16);
+            ctx.fillText('⚡ ZONE EMP (-5%/s)', zone.x, zone.y - zone.radius + 16);
             ctx.restore();
 
             return true;
           });
+
+          // Drain -5% HP per second while ship is inside an EMP zone (blocked by Talent Shield)
+          const isTalentShieldEmp = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
+          if (isEmpJammedRef.current && isPlayingRef.current && !isTalentShieldEmp) {
+            integrity.current = Math.max(0, integrity.current - 5 * (deltaTime / 1000));
+            empDamageAccumRef.current += deltaTime;
+            if (empDamageAccumRef.current >= 1000) {
+              empDamageAccumRef.current -= 1000;
+              particles.current.push({
+                x: shipPos.current.x,
+                y: shipPos.current.y - 24,
+                vx: 0,
+                vy: -1.1,
+                radius: 0,
+                color: '#22d3ee',
+                alpha: 1.25,
+                decay: 0.03,
+                text: '-5% EMP ⚡',
+              });
+            }
+            syncHudStats(false);
+            if (integrity.current <= 0) {
+              isPlayingRef.current = false;
+              playSound('gameover');
+              onGameOverRef.current(score.current, runGems.current);
+            }
+          } else {
+            empDamageAccumRef.current = 0;
+          }
         }
 
         // Steer player ship using frame-rate independent interpolation (slowed by EMP interference)
@@ -2550,13 +2618,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             const px = shipPos.current.x;
             const py = shipPos.current.y;
-            const isRaid = gameModeRef.current === 'raid';
             const shootWeaponLvl = upgradesRef.current.shoot?.power || 1;
             const isSuperDestructor =
               superPowerupsRef.current.includes('shoot') &&
               powerupShootTotalRef.current > 0 &&
-              powerupShoot.current > powerupShootTotalRef.current * (isRaid ? 0.70 : 0.50);
-            const activeLaserDmg = getShootDamage() * (isSuperDestructor ? (isRaid ? 1.4 : 3) : 1);
+              powerupShoot.current > powerupShootTotalRef.current * 0.50;
+            const activeLaserDmg = getShootDamage() * (isSuperDestructor ? 3 : 1);
             const shipLaserColor = isSuperDestructor ? '#facc15' : (activeShipRef.current?.color || '#ef4444');
             const extraRad = isSuperDestructor ? 2 : 0;
 
@@ -2619,94 +2686,172 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             raidWaveSpawnedRef.current = false;
             raidWaveDelayRef.current = clearedWave % 5 === 0 ? 3000 : 1800;
           }
-        } else if (timestamp - lastEnemyFleetTime.current > 32000) {
-          lastEnemyFleetTime.current = timestamp;
-          
-          const raidDice = Math.random();
-          const hasMegaRaid = raidDice < 0.25; // EXACT 25% chance of a Mega Boss Raid!
-          
-          if (hasMegaRaid && !bossActive.current) {
-            triggerMegaRaidEvent(timestamp);
-          } else if (Math.random() < 0.30 && !bossActive.current) {
-            // Standard single boss encounter
-            bossActive.current = true;
-            enemyWarningText.current = "ALERT : SpaceFury INTERCEPTOR BOSS";
-            enemyWarningTimer.current = 2500;
-            playSound('shield_break');
+        } else {
+          // CLASSIC CYCLE LOOP: Small fighters -> Horizontal row of medium bosses -> 2 Giant Orange Bosses -> Stop spawns -> 5s quiet space -> Loop
+          const cyclePhase = classicCyclePhaseRef.current;
 
-            const diff = difficultyRef.current;
-            let bossHpValue = 125 + Math.floor(score.current * 0.025);
-            let bFireInterval = 1600;
-            if (diff === 'easy') {
-              bossHpValue = 75 + Math.floor(score.current * 0.012);
-              bFireInterval = 2100;
-            } else if (diff === 'medium') {
-              bossHpValue = 100 + Math.floor(score.current * 0.02);
-              bFireInterval = 1850;
+          if (cyclePhase === 'quiet_pause') {
+            classicQuietTimerRef.current -= deltaTime;
+            if (classicQuietTimerRef.current <= 0) {
+              classicCyclePhaseRef.current = 'escalation';
+              classicQuietTimerRef.current = 0;
+              classicMediumBossCountRef.current = 0;
+              classicCycleStageTimeRef.current = 0;
+              lastClassicMediumBossTime.current = timestamp;
+              lastEnemyFleetTime.current = timestamp - 26000; // small fighters return promptly
+              lastClassicKamikazeTime.current = timestamp;
+              enemyWarningText.current = '⚠️ NOUVELLE VAGUE ENNEMIE EN APPROCHE !';
+              enemyWarningTimer.current = 2000;
             }
-
-            enemies.current.push({
-              id: 'boss_' + timestamp,
-              x: canvas.width / 2,
-              y: -50,
-              width: 80,
-              height: 48,
-              vx: 1.35,
-              vy: 0.75,
-              hp: bossHpValue,
-              maxHp: bossHpValue,
-              color: '#ef4444',
-              isBoss: true,
-              lastShotTime: timestamp + 1000,
-              fireInterval: bFireInterval,
-              waveOffset: 0
-            });
+          } else if (cyclePhase === 'climax_hold') {
+            // Stop ALL enemy & boss spawns until the horizontal medium bosses and 2 Giant Orange Bosses are eliminated
+            if (enemies.current.length === 0) {
+              classicCyclePhaseRef.current = 'quiet_pause';
+              classicQuietTimerRef.current = 5000;
+              bossActive.current = false;
+              enemyWarningText.current = '✨ ESPACE TRANQUILLE — 5s DE RÉPIT';
+              enemyWarningTimer.current = 3200;
+              playSound('powerup');
+            }
           } else {
-            enemyWarningText.current = "WARNING : ALIEN FIGHTER SQUAD";
-            enemyWarningTimer.current = 2200;
-            playSound('hit');
+            // 'escalation' phase
+            classicCycleStageTimeRef.current += deltaTime;
 
-            const diff = difficultyRef.current;
-            // Spawn standard hostile fighters (fewer on easy)
-            const count = diff === 'easy' ? (2 + Math.floor(Math.random() * 2)) : (3 + Math.floor(Math.random() * 2));
-            const fighterHp = diff === 'easy' ? 20 : (diff === 'medium' ? 28 : 36);
+            // Spawn horizontal-row medium bosses progressively until >= 3 have formed up, then unleash 2 Giant Orange Bosses
+            const activeMediumBosses = enemies.current.filter((e) => e.isBoss && !e.isMegaBoss);
+            if (
+              classicMediumBossCountRef.current < 3 &&
+              classicCycleStageTimeRef.current >= 16000 &&
+              timestamp - lastClassicMediumBossTime.current > 15000 &&
+              activeMediumBosses.length < 4
+            ) {
+              lastClassicMediumBossTime.current = timestamp;
+              const laneIdx = classicMediumBossCountRef.current;
+              classicMediumBossCountRef.current += 1;
+              bossActive.current = true;
 
-            for (let i = 0; i < count; i++) {
+              const slotCount = 3;
+              const slotX = (canvas.width / (slotCount + 1)) * (laneIdx + 1);
+              let bossHpValue = 125 + Math.floor(score.current * 0.025);
+              let bFireInterval = 1750;
+              if (diff === 'easy') {
+                bossHpValue = 75 + Math.floor(score.current * 0.012);
+                bFireInterval = 2200;
+              } else if (diff === 'medium') {
+                bossHpValue = 100 + Math.floor(score.current * 0.02);
+                bFireInterval = 1950;
+              }
+
+              enemyWarningText.current =
+                classicMediumBossCountRef.current >= 3
+                  ? '🚨 LIGNE DE BOSS MOYENS FORMÉE — ALERTE IMMINENTE !'
+                  : 'ALERT : SpaceFury INTERCEPTOR BOSS';
+              enemyWarningTimer.current = 2300;
+              playSound('shield_break');
+
               enemies.current.push({
-                id: `enemy_${timestamp}_${i}`,
-                x: (canvas.width / (count + 1)) * (i + 1),
-                y: -40 - (i * 25),
-                width: 34,
-                height: 25,
-                vx: (Math.random() * 1.2 - 0.6),
-                vy: diff === 'easy' ? 1.2 : (diff === 'medium' ? 1.38 : 1.5),
-                hp: fighterHp,
-                maxHp: fighterHp,
-                color: i % 2 === 0 ? '#ec4899' : '#f43f5e',
-                isBoss: false,
-                lastShotTime: timestamp + 500 + Math.random() * 1000,
-                fireInterval: (diff === 'easy' ? 2450 : (diff === 'medium' ? 2150 : 1950)) + Math.random() * 600,
-                waveOffset: i * 1.5
+                id: `boss_line_${timestamp}_${laneIdx}`,
+                x: slotX,
+                y: -55,
+                width: 80,
+                height: 48,
+                vx: laneIdx % 2 === 0 ? 1.1 : -1.1,
+                vy: 0.8,
+                hp: bossHpValue,
+                maxHp: bossHpValue,
+                color: '#ef4444',
+                isBoss: true,
+                lastShotTime: timestamp + 1100,
+                fireInterval: bFireInterval,
+                waveOffset: laneIdx * 1.2,
+                laneIndex: laneIdx,
               });
             }
 
-            // Add Kamikaze interceptors to Classic squads once progressive threshold is reached (-25% count, +60% HP)
-            if (gameTimer.current >= 22000 || score.current >= 1500) {
-              const squadKamiCount = diff === 'hard'
-                ? (1 + (Math.random() < 0.50 ? 1 : 0))
-                : (Math.random() < 0.75 ? 1 : 0);
-              const squadKamiHp = diff === 'easy' ? 42 : (diff === 'medium' ? 61 : 77);
-              for (let k = 0; k < squadKamiCount; k++) {
+            // Once 3 medium bosses have appeared & formed up, summon the 2 Giant Orange Bosses and halt all spawns
+            if (
+              classicMediumBossCountRef.current >= 3 &&
+              timestamp - lastClassicMediumBossTime.current > 7500
+            ) {
+              triggerClassicTwoOrangeGiants(timestamp);
+            } else if (timestamp - lastEnemyFleetTime.current > 24000) {
+              lastEnemyFleetTime.current = timestamp;
+
+              enemyWarningText.current = 'WARNING : ALIEN FIGHTER SQUAD';
+              enemyWarningTimer.current = 2200;
+              playSound('hit');
+
+              const count = diff === 'easy' ? (2 + Math.floor(Math.random() * 2)) : (3 + Math.floor(Math.random() * 2));
+              const fighterHp = diff === 'easy' ? 20 : (diff === 'medium' ? 28 : 36);
+
+              for (let i = 0; i < count; i++) {
                 enemies.current.push({
-                  id: `classic_squad_kami_${timestamp}_${k}`,
-                  x: k === 0 ? 38 + Math.random() * 48 : canvas.width - 38 - Math.random() * 48,
-                  y: -70 - k * 55,
+                  id: `enemy_${timestamp}_${i}`,
+                  x: (canvas.width / (count + 1)) * (i + 1),
+                  y: -40 - (i * 25),
+                  width: 34,
+                  height: 25,
+                  vx: (Math.random() * 1.2 - 0.6),
+                  vy: diff === 'easy' ? 1.2 : (diff === 'medium' ? 1.38 : 1.5),
+                  hp: fighterHp,
+                  maxHp: fighterHp,
+                  color: i % 2 === 0 ? '#ec4899' : '#f43f5e',
+                  isBoss: false,
+                  lastShotTime: timestamp + 500 + Math.random() * 1000,
+                  fireInterval: (diff === 'easy' ? 2450 : (diff === 'medium' ? 2150 : 1950)) + Math.random() * 600,
+                  waveOffset: i * 1.5
+                });
+              }
+
+              // Add Kamikaze interceptors to Classic squads once progressive threshold is reached (-25% count, +60% HP)
+              if (gameTimer.current >= 22000 || score.current >= 1500) {
+                const squadKamiCount = diff === 'hard'
+                  ? (1 + (Math.random() < 0.50 ? 1 : 0))
+                  : (Math.random() < 0.75 ? 1 : 0);
+                const squadKamiHp = diff === 'easy' ? 42 : (diff === 'medium' ? 61 : 77);
+                for (let k = 0; k < squadKamiCount; k++) {
+                  enemies.current.push({
+                    id: `classic_squad_kami_${timestamp}_${k}`,
+                    x: k === 0 ? 38 + Math.random() * 48 : canvas.width - 38 - Math.random() * 48,
+                    y: -70 - k * 55,
+                    width: 32,
+                    height: 28,
+                    vx: 0,
+                    vy: 2.3,
+                    hp: squadKamiHp,
+                    maxHp: squadKamiHp,
+                    color: '#fb923c',
+                    isBoss: false,
+                    lastShotTime: timestamp + 999999,
+                    fireInterval: 999999,
+                    waveOffset: k,
+                    isKamikaze: true,
+                    kamikazeState: 'descending',
+                  });
+                }
+              }
+            }
+
+            // Periodic solo/pair Kamikaze patrols in Classic escalation phase after 22s or 1500 score (-25% frequency, +60% HP)
+            if (
+              (gameTimer.current >= 22000 || score.current >= 1500) &&
+              enemies.current.length < 24 &&
+              timestamp - lastClassicKamikazeTime.current > (diff === 'easy' ? 36000 : (diff === 'medium' ? 29333 : 24000))
+            ) {
+              lastClassicKamikazeTime.current = timestamp;
+              const patrolCount = (diff === 'hard' || bossActive.current) && Math.random() < 0.75 ? 2 : 1;
+              const patrolHp = diff === 'easy' ? 42 : (diff === 'medium' ? 61 : 77);
+              for (let k = 0; k < patrolCount; k++) {
+                enemies.current.push({
+                  id: `classic_patrol_kami_${timestamp}_${k}`,
+                  x: k === 0 ? 40 + Math.random() * (canvas.width - 80) : canvas.width - 40 - Math.random() * 50,
+                  y: -55 - k * 60,
                   width: 32,
                   height: 28,
                   vx: 0,
-                  vy: 2.3,
-                  hp: squadKamiHp,
-                  maxHp: squadKamiHp,
+                  vy: 2.35,
+                  hp: patrolHp,
+                  maxHp: patrolHp,
                   color: '#fb923c',
                   isBoss: false,
                   lastShotTime: timestamp + 999999,
@@ -2717,38 +2862,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 });
               }
             }
-          }
-        }
-
-        // Periodic solo/pair Kamikaze patrols in Classic mode after 22s or 1500 score (-25% frequency, +60% HP)
-        if (
-          gameModeRef.current !== 'raid' &&
-          (gameTimer.current >= 22000 || score.current >= 1500) &&
-          enemies.current.length < 24 &&
-          timestamp - lastClassicKamikazeTime.current > (diff === 'easy' ? 36000 : (diff === 'medium' ? 29333 : 24000))
-        ) {
-          lastClassicKamikazeTime.current = timestamp;
-          const patrolCount = (diff === 'hard' || bossActive.current) && Math.random() < 0.75 ? 2 : 1;
-          const patrolHp = diff === 'easy' ? 42 : (diff === 'medium' ? 61 : 77);
-          for (let k = 0; k < patrolCount; k++) {
-            enemies.current.push({
-              id: `classic_patrol_kami_${timestamp}_${k}`,
-              x: k === 0 ? 40 + Math.random() * (canvas.width - 80) : canvas.width - 40 - Math.random() * 50,
-              y: -55 - k * 60,
-              width: 32,
-              height: 28,
-              vx: 0,
-              vy: 2.35,
-              hp: patrolHp,
-              maxHp: patrolHp,
-              color: '#fb923c',
-              isBoss: false,
-              lastShotTime: timestamp + 999999,
-              fireInterval: 999999,
-              waveOffset: k,
-              isKamikaze: true,
-              kamikazeState: 'descending',
-            });
           }
         }
       }
@@ -2823,20 +2936,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (distance < normalCrashRadius) {
             const shipLvl = shipUpgradeLevelRef.current || 0;
             const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
+            const isSuperInvuln = isSuperShieldInvulnerable();
             const baseResistanceMult = shipLvl >= 6 ? 0.35 : shipLvl >= 2 ? 0.55 : shipLvl >= 1 ? 0.80 : 1.0;
 
-            if (gameModeRef.current === 'raid') {
-              // BRUTAL RAID ASTEROIDS: 55-80% direct damage + partial shield piercing
-              const sizeRatio = Math.min(1, Math.max(0, (hazard.radius - 8) / 36));
-              const raidDirectDmg = Math.min(
-                80,
-                Math.max(55, Math.round(55 + sizeRatio * 25 + (hazard.isMeteor || hazard.isExplosive ? 6 : 0)))
-              );
+            const isSmallAsteroid = hazard.radius < 18;
 
-              if (isTalentShield) {
-                const shockDmg = Math.round(raidDirectDmg * 0.28);
-                integrity.current = Math.max(0, integrity.current - shockDmg);
-                playSound('shield_break');
+            if (hazard.isExplosive) {
+              // Explosive asteroids: Talent & Super Bouclier (¾ durée) bloquent 100%, sinon Raid (-65%/-35%) ou Classique (-70%), pénalité 1s sur bouclier vulnérable
+              const hasShield = powerupShield.current > 0;
+              const hasSuperShield = superPowerupsRef.current.includes('shield');
+              const isRaidMode = gameModeRef.current === 'raid';
+
+              if (isTalentShield || isSuperInvuln) {
+                playSound('hit');
+                for (let i = 0; i < 16; i++) {
+                  particles.current.push({
+                    x: hazard.x,
+                    y: hazard.y,
+                    vx: Math.random() * 7 - 3.5,
+                    vy: Math.random() * 7 - 3.5,
+                    radius: Math.random() * 3.2 + 1,
+                    color: '#38bdf8',
+                    alpha: 1.0,
+                    decay: 0.045,
+                  });
+                }
+              } else if (hasShield && hasSuperShield) {
+                const expDmg = isRaidMode ? (isSmallAsteroid ? 20 : 40) : 40;
+                powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
+                integrity.current = Math.max(0, integrity.current - expDmg);
+                playSound(powerupShield.current <= 0 ? 'shield_break' : 'hit');
                 particles.current.push({
                   x: hazard.x,
                   y: hazard.y - 18,
@@ -2846,20 +2975,74 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   color: '#fb923c',
                   alpha: 1.4,
                   decay: 0.025,
-                  text: `-${shockDmg}% CHOC ASTÉROÏDE !`,
+                  text: `-${expDmg}% ASTÉROÏDE EXPLOSIF !`,
                 });
+              } else if (hasShield) {
+                const expDmg = isRaidMode ? (isSmallAsteroid ? 26 : 50) : 55;
+                powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
+                integrity.current = Math.max(0, integrity.current - expDmg);
+                playSound(powerupShield.current <= 0 ? 'shield_break' : 'hit');
+                particles.current.push({
+                  x: hazard.x,
+                  y: hazard.y - 18,
+                  vx: 0,
+                  vy: -1.35,
+                  radius: 0,
+                  color: '#ef4444',
+                  alpha: 1.4,
+                  decay: 0.024,
+                  text: `-${expDmg}% PERCE BOUCLIER !`,
+                });
+              } else {
+                const expDmg = isRaidMode ? (isSmallAsteroid ? 35 : 65) : 70;
+                integrity.current = Math.max(0, integrity.current - expDmg);
+                playSound('shield_break');
+                particles.current.push({
+                  x: hazard.x,
+                  y: hazard.y - 18,
+                  vx: 0,
+                  vy: -1.4,
+                  radius: 0,
+                  color: '#ef4444',
+                  alpha: 1.45,
+                  decay: 0.022,
+                  text: `-${expDmg}% ASTÉROÏDE EXPLOSIF ! 💥`,
+                });
+              }
+
+              triggerExplosiveAsteroidBlast(hazard, true);
+
+              if (integrity.current <= 0) {
+                isPlayingRef.current = false;
+                playSound('gameover');
+                onGameOverRef.current(score.current, runGems.current);
+              }
+            } else if (gameModeRef.current === 'raid') {
+              // RAID ASTEROIDS: Talent & Super Bouclier (¾ durée) bloquent 100%, sinon -50%/-20% (ou perce avec pénalité 1s)
+              const raidDirectDmg = isSmallAsteroid ? 20 : 50;
+
+              if (isTalentShield || isSuperInvuln) {
+                playSound('hit');
+                for (let i = 0; i < 16; i++) {
+                  particles.current.push({
+                    x: hazard.x,
+                    y: hazard.y,
+                    vx: Math.random() * 7 - 3.5,
+                    vy: Math.random() * 7 - 3.5,
+                    radius: Math.random() * 3.2 + 1,
+                    color: activeShipRef.current?.color || '#38bdf8',
+                    alpha: 1.0,
+                    decay: 0.045,
+                  });
+                }
               } else if (powerupShield.current > 0) {
                 const hasSuperShield = superPowerupsRef.current.includes('shield');
-                const loss = getShieldResistanceDurationDecrease();
-                powerupShield.current -= Math.round(loss * (hasSuperShield ? 1.1 : 1.45));
-                const pierceDmg = Math.round(raidDirectDmg * (hasSuperShield ? 0.30 : 0.40));
+                powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
+                const pierceDmg = hasSuperShield
+                  ? (isSmallAsteroid ? 12 : 30)
+                  : (isSmallAsteroid ? 15 : 38);
                 integrity.current = Math.max(0, integrity.current - pierceDmg);
-                if (powerupShield.current <= 0) {
-                  powerupShield.current = 0;
-                  playSound('shield_break');
-                } else {
-                  playSound('hit');
-                }
+                playSound(powerupShield.current <= 0 ? 'shield_break' : 'hit');
                 particles.current.push({
                   x: hazard.x,
                   y: hazard.y - 18,
@@ -2900,19 +3083,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 });
               }
 
-              if (hazard.isExplosive) {
-                triggerExplosiveAsteroidBlast(hazard, true);
-              }
-
               if (integrity.current <= 0) {
                 isPlayingRef.current = false;
                 playSound('gameover');
                 onGameOverRef.current(score.current, runGems.current);
               }
             } else {
-              // Classic Infini behavior untouched
+              // Classic Infini: Talent & Super Bouclier (¾ durée) résistent à tout; bouclier vulnérable perd 1s par gros dégât
               const resistanceMult = baseResistanceMult;
-              if (isTalentShield) {
+              if (isTalentShield || isSuperInvuln) {
                 playSound('hit');
                 for (let i = 0; i < 18; i++) {
                   particles.current.push({
@@ -2927,13 +3106,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   });
                 }
               } else if (powerupShield.current > 0) {
-                const hasSuperShield = superPowerupsRef.current.includes('shield');
-                const loss = getShieldResistanceDurationDecrease();
-                if (!hasSuperShield) {
-                  powerupShield.current -= loss;
-                }
+                powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
                 if (powerupShield.current <= 0) {
-                  powerupShield.current = 0; // Shield breaks
                   playSound('shield_break');
                   for (let i = 0; i < 25; i++) {
                     particles.current.push({
@@ -2983,10 +3157,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     alpha: 1.0,
                     decay: Math.random() * 0.06 + 0.04,
                   });
-                }
-
-                if (hazard.isExplosive) {
-                  triggerExplosiveAsteroidBlast(hazard, true);
                 }
 
                 if (integrity.current <= 0) {
@@ -3182,10 +3352,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return gem.y < canvas.height + 30;
       });
 
-      // C. MOVEMENT & COLLECT OF POWERUPS
+      // C. MOVEMENT & COLLECT OF POWERUPS (In Raid mode, Magnet only attracts gems, never power-ups)
       powerups.current = powerups.current.filter((pow) => {
         const slowCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
-        if (isPlayingRef.current && powerupMagnet.current > 0 && superPowerupsRef.current.includes('magnet')) {
+        if (
+          isPlayingRef.current &&
+          gameModeRef.current !== 'raid' &&
+          powerupMagnet.current > 0 &&
+          superPowerupsRef.current.includes('magnet')
+        ) {
           const mdx = shipPos.current.x - pow.x;
           const mdy = shipPos.current.y - pow.y;
           const mDist = Math.sqrt(mdx * mdx + mdy * mdy);
@@ -3236,18 +3411,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             if (pow.type === 'shield') {
               const hasSuperShield = superPowerupsRef.current.includes('shield');
-              const shieldMs = hasSuperShield && gameModeRef.current !== 'raid'
-                ? Math.round(earnedMs * 0.50)
-                : earnedMs;
+              const shieldMs = earnedMs;
               powerupShield.current = shieldMs;
+              powerupShieldTotalRef.current = shieldMs;
               powerupText = hasSuperShield
                 ? `SUPER BOUCLIER ${(shieldMs / 1000).toFixed(1)}s`
                 : `BOUCLIER ${(shieldMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'magnet') {
               powerupMagnet.current = earnedMs;
-              powerupText = superPowerupsRef.current.includes('magnet')
-                ? `AIMANT POWER-UP ${(earnedMs / 1000).toFixed(1)}s`
-                : `AIMANT ${(earnedMs / 1000).toFixed(1)}s`;
+              powerupText =
+                gameModeRef.current === 'raid'
+                  ? `AIMANT GEMMES ${(earnedMs / 1000).toFixed(1)}s`
+                  : superPowerupsRef.current.includes('magnet')
+                  ? `AIMANT POWER-UP ${(earnedMs / 1000).toFixed(1)}s`
+                  : `AIMANT ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'slowmo') {
               powerupSlowMo.current = earnedMs;
               powerupText = `RALENTI ${(earnedMs / 1000).toFixed(1)}s`;
@@ -3260,13 +3437,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 : `LASERS ${(earnedMs / 1000).toFixed(1)}s`;
             } else if (pow.type === 'repair') {
               if (superPowerupsRef.current.includes('repair')) {
-                if (gameModeRef.current === 'raid') {
-                  integrity.current = Math.min(100, integrity.current + 50);
-                  powerupText = 'SUPER SOIN +50% MAX 🩹';
-                } else {
-                  integrity.current = 100;
-                  powerupText = 'SOIN COMPLET 100% 🩹';
-                }
+                integrity.current = 100;
+                powerupText = 'SOIN COMPLET 100% 🩹';
               } else {
                 const heal = getRepairHealPercentage();
                 integrity.current = Math.min(100, integrity.current + heal);
@@ -3332,15 +3504,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const slowCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
         
         if (enemy.isBoss) {
-          // Boss glides down to y = 100 or 130 (for Mega Boss), then paces horizontal path
-          const limitY = enemy.isMegaBoss ? 130 : 100;
+          // Boss glides down to horizontal top formation line, then paces within its assigned lane
+          const limitY = enemy.isOrangeGiantBoss ? 142 : (enemy.isMegaBoss ? 130 : 94);
           if (enemy.y < limitY) {
             enemy.y += enemy.vy * (deltaTime / 12);
           } else {
             enemy.x += enemy.vx * slowCoeff * (deltaTime / 12);
-            const sideLimit = enemy.isOrangeGiantBoss ? 105 : (enemy.isMegaBoss ? 90 : 45);
-            if (enemy.x <= sideLimit || enemy.x >= canvas.width - sideLimit) {
-              enemy.vx = -enemy.vx; // Bounce off lateral canvas guards
+            if (enemy.isOrangeGiantBoss && enemy.laneIndex !== undefined) {
+              const minX = enemy.laneIndex === 0 ? 105 : Math.max(105, canvas.width * 0.52);
+              const maxX = enemy.laneIndex === 0 ? Math.min(canvas.width - 105, canvas.width * 0.48) : canvas.width - 105;
+              if (enemy.x <= minX) {
+                enemy.x = minX;
+                enemy.vx = Math.abs(enemy.vx);
+              } else if (enemy.x >= maxX) {
+                enemy.x = maxX;
+                enemy.vx = -Math.abs(enemy.vx);
+              }
+            } else if (!enemy.isMegaBoss && enemy.laneIndex !== undefined) {
+              const slotCenter = (canvas.width / 4) * (enemy.laneIndex + 1);
+              const minX = Math.max(45, slotCenter - 32);
+              const maxX = Math.min(canvas.width - 45, slotCenter + 32);
+              if (enemy.x <= minX) {
+                enemy.x = minX;
+                enemy.vx = Math.abs(enemy.vx);
+              } else if (enemy.x >= maxX) {
+                enemy.x = maxX;
+                enemy.vx = -Math.abs(enemy.vx);
+              }
+            } else {
+              const sideLimit = enemy.isOrangeGiantBoss ? 105 : (enemy.isMegaBoss ? 90 : 45);
+              if (enemy.x <= sideLimit || enemy.x >= canvas.width - sideLimit) {
+                enemy.vx = -enemy.vx; // Bounce off lateral canvas guards
+              }
             }
           }
           
@@ -3437,8 +3632,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   }
                 }
 
-                // Moderate-cadence heavy special ordnance from Mega / Giant Orange Boss in Raid Wave 2+
-                if (
+                // Giant Orange Boss drops Space Mines & Heavy Warheads (Ogives) in BOTH Classic & Raid
+                if (enemy.isOrangeGiantBoss) {
+                  if (timestamp - (enemy.lastSpecialOrdnanceTime || 0) > 2650) {
+                    enemy.lastSpecialOrdnanceTime = timestamp;
+                    if (enemyMines.current.length < 18 && Math.random() < 0.50) {
+                      spawnEnemyMineCloud(enemy.x, enemy.y + 42, 1.05);
+                    } else {
+                      const dxToPlayer = shipPos.current.x - enemy.x;
+                      const aimVx = Math.max(-1.6, Math.min(1.6, dxToPlayer * 0.0075));
+                      enemyLasers.current.push(
+                        {
+                          id: `orange_wh_${Math.random().toString(36).slice(2)}`,
+                          x: enemy.x - 24,
+                          y: enemy.y + 40,
+                          vx: aimVx - 0.35,
+                          vy: 4.1,
+                          color: '#ef4444',
+                          radius: 8,
+                          kind: 'warhead',
+                        },
+                        {
+                          id: `orange_wh_${Math.random().toString(36).slice(2)}`,
+                          x: enemy.x + 24,
+                          y: enemy.y + 40,
+                          vx: aimVx + 0.35,
+                          vy: 4.1,
+                          color: '#ef4444',
+                          radius: 8,
+                          kind: 'warhead',
+                        }
+                      );
+                    }
+                  }
+                } else if (
                   gameModeRef.current === 'raid' &&
                   raidWaveRef.current >= 2 &&
                   timestamp - lastRaidSpecialTime.current > 2400
@@ -3452,7 +3679,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   timestamp - lastClassicBossMineTime.current > 5600
                 ) {
                   lastClassicBossMineTime.current = timestamp;
-                  spawnEnemyMineCloud(enemy.x, enemy.y + 38, 1.05);
+                  spawnEnemyMineCloud(enemy.x, enemy.y + 38, 1.0);
                 }
               }
             }
@@ -3788,19 +4015,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (distance < contactRadius) {
             const shipLvl = shipUpgradeLevelRef.current || 0;
             const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
+            const isSuperInvuln = isSuperShieldInvulnerable();
             const baseResistanceMult = shipLvl >= 6 ? 0.35 : shipLvl >= 2 ? 0.55 : shipLvl >= 1 ? 0.80 : 1.0;
             const resistanceMult = gameModeRef.current === 'raid' ? baseResistanceMult + 0.60 : baseResistanceMult;
 
             if (enemy.isKamikaze) {
               const isRaidMode = gameModeRef.current === 'raid';
-              const hasSuperShield = superPowerupsRef.current.includes('shield');
-              if (!isRaidMode && (isTalentShield || powerupShield.current > 0)) {
-                // Classic mode: high damage WITHOUT piercing shields
-                if (powerupShield.current > 0 && !isTalentShield && !hasSuperShield) {
-                  const loss = getShieldResistanceDurationDecrease();
-                  powerupShield.current = Math.max(0, powerupShield.current - loss);
+              if (isTalentShield || isSuperInvuln || (!isRaidMode && powerupShield.current > 0)) {
+                // Talent Shield & Super Bouclier (¾ durée) bloquent 100% dans les 2 modes; Bouclier vulnérable Classique perd 1s
+                if (powerupShield.current > 0 && !isTalentShield && !isSuperInvuln) {
+                  powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
                 }
-                playSound(powerupShield.current <= 0 && !isTalentShield ? 'shield_break' : 'hit');
+                playSound(powerupShield.current <= 0 && !isTalentShield && !isSuperInvuln ? 'shield_break' : 'hit');
                 for (let i = 0; i < 20; i++) {
                   particles.current.push({
                     x: enemy.x,
@@ -3817,15 +4043,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 return false;
               }
 
-              // Unshielded (or Raid shield-piercing) Kamikaze impact
+              // Unshielded (or Raid vulnerable shield-piercing) Kamikaze impact
               const diff = difficultyRef.current;
               const classicKamiDmg = diff === 'easy' ? 16 : (diff === 'medium' ? 20 : 25);
               const kamiDmg = isRaidMode
-                ? (isTalentShield ? 16 : (powerupShield.current > 0 ? 24 : 52))
+                ? (powerupShield.current > 0 ? 24 : 52)
                 : classicKamiDmg;
               if (isRaidMode && powerupShield.current > 0) {
-                const loss = getShieldResistanceDurationDecrease();
-                powerupShield.current = Math.max(0, powerupShield.current - Math.round(loss * 1.1));
+                powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
               }
               integrity.current = Math.max(0, integrity.current - kamiDmg);
               playSound('shield_break');
@@ -3861,7 +4086,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               return false;
             }
 
-            if (isTalentShield) {
+            if (isTalentShield || isSuperInvuln) {
               playSound('hit');
               for (let i = 0; i < 20; i++) {
                 particles.current.push({
@@ -3876,16 +4101,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 });
               }
             } else if (powerupShield.current > 0) {
-              const hasSuperShield = superPowerupsRef.current.includes('shield');
-              const loss = getShieldResistanceDurationDecrease();
-              if (!hasSuperShield) {
-                powerupShield.current -= loss;
-              } else if (gameModeRef.current === 'raid') {
-                powerupShield.current -= Math.round(loss * 0.75);
-              }
+              powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
               
               if (powerupShield.current <= 0) {
-                powerupShield.current = 0;
                 playSound('shield_break');
               } else {
                 playSound('hit');
@@ -4039,10 +4257,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             const shipLvl = shipUpgradeLevelRef.current || 0;
             const isTalentShield = activeTalentTimer.current > 0 && shipLvl >= 3;
+            const isSuperInvuln = isSuperShieldInvulnerable();
             const baseResistanceMult = shipLvl >= 6 ? 0.35 : shipLvl >= 2 ? 0.55 : shipLvl >= 1 ? 0.80 : 1.0;
             const resistanceMult = gameModeRef.current === 'raid' ? baseResistanceMult + 0.60 : baseResistanceMult;
 
-            if (isTalentShield) {
+            if (isTalentShield || isSuperInvuln) {
               playSound('hit');
               for (let i = 0; i < 8; i++) {
                 particles.current.push({
@@ -4057,17 +4276,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 });
               }
             } else if (powerupShield.current > 0) {
-              // Shield takes impact; in Raid, Super Bouclier also loses duration on hits
-              const hasSuperShield = superPowerupsRef.current.includes('shield');
-              const loss = (getShieldResistanceDurationDecrease() / 3) * (kind === 'shrapnel' ? 1.5 : 1);
-              if (!hasSuperShield) {
-                powerupShield.current -= loss;
-              } else if (gameModeRef.current === 'raid') {
-                powerupShield.current -= Math.round(loss * 0.8);
-              }
+              // Bouclier normal (ou Super Bouclier dans son dernier ¼) : pénalité de 1s par gros dégât (shrapnel), sinon léger
+              const loss = kind === 'shrapnel' ? getShieldResistanceDurationDecrease() : 333;
+              powerupShield.current = Math.max(0, powerupShield.current - loss);
               
               if (powerupShield.current <= 0) {
-                powerupShield.current = 0;
                 playSound('shield_break');
               } else {
                 playSound('hit');
@@ -4414,7 +4627,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.fill();
         ctx.restore();
 
-        // Check collision with non-player bodies (hazards or enemies)
+        // Check collision with non-player bodies (hazards, enemies, or enemy explosive mines)
         let detonated = false;
         for (let h = 0; h < hazards.current.length; h++) {
           const haz = hazards.current[h];
@@ -4435,15 +4648,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
         }
+        if (!detonated) {
+          for (let m = 0; m < enemyMines.current.length; m++) {
+            const em = enemyMines.current[m];
+            const d = Math.hypot(mine.x - em.x, mine.y - em.y);
+            if (d < mine.radius + em.radius + 8) {
+              detonated = true;
+              break;
+            }
+          }
+        }
 
         if (detonated) {
           playSound('shield_break');
-          const isRaid = gameModeRef.current === 'raid';
           const mineDmgLvl = upgradesRef.current?.mine?.damage || 1;
           const hasSuperMine = superPowerupsRef.current.includes('mine');
-          const blastRadius = hasSuperMine ? (isRaid ? 105 : 165) : (isRaid ? 48 : 62);
-          const superMineMult = hasSuperMine ? (isRaid ? 1.4 : 2.5) : 1;
-          const blastDamage = Math.round((95 + (mineDmgLvl - 1) * 70) * superMineMult * (isRaid ? 0.60 : 1.0));
+          const blastRadius = hasSuperMine ? 165 : 62;
+          const superMineMult = hasSuperMine ? 2.5 : 1;
+          const blastDamage = Math.round((95 + (mineDmgLvl - 1) * 70) * superMineMult);
 
           bombWaves.current.push({
             x: mine.x,
@@ -4507,6 +4729,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             return true;
           });
 
+          // Destroy hostile space mines caught in our mine's blast without harming the player
+          enemyMines.current = enemyMines.current.filter((em) => {
+            if (Math.hypot(mine.x - em.x, mine.y - em.y) <= blastRadius + em.radius + 6) {
+              for (let sp = 0; sp < 10; sp++) {
+                particles.current.push({
+                  x: em.x,
+                  y: em.y,
+                  vx: Math.random() * 6 - 3,
+                  vy: Math.random() * 6 - 3,
+                  radius: Math.random() * 2.5 + 1,
+                  color: sp % 2 === 0 ? '#facc15' : '#fb923c',
+                  alpha: 1.0,
+                  decay: 0.05,
+                });
+              }
+              return false;
+            }
+            return true;
+          });
+
           syncHudStats(false);
           return false;
         }
@@ -4533,19 +4775,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // G. DRAW MAGNETIC FIELDS & ATMOSPHERIC ARCS ON SHIP
       if (isPlayingRef.current) {
         if (powerupMagnet.current > 0) {
-          ctx.strokeStyle = 'rgba(245, 158, 11, 0.25)';
-          ctx.lineWidth = 1.0;
           const mRadius = getMagnetRadius();
-
           const pulseRadius = mRadius - ((timestamp % 1000) / 1000) * (mRadius * 0.6);
-          ctx.beginPath();
-          ctx.arc(shipPos.current.x, shipPos.current.y, pulseRadius, 0, Math.PI * 2);
-          ctx.stroke();
 
-          ctx.fillStyle = 'rgba(245, 158, 11, 0.02)';
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
           ctx.beginPath();
           ctx.arc(shipPos.current.x, shipPos.current.y, mRadius, 0, Math.PI * 2);
           ctx.fill();
+
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(shipPos.current.x, shipPos.current.y, mRadius, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(shipPos.current.x, shipPos.current.y, pulseRadius, 0, Math.PI * 2);
+          ctx.stroke();
         }
 
         // SlowMo screen border frame indicator
@@ -4738,8 +4986,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // 2. Boss persistent visual top health HUD
         if (bossActive.current) {
+          const orangeBosses = enemies.current.filter((e) => e.isOrangeGiantBoss);
           const bossShip =
-            enemies.current.find((e) => e.isOrangeGiantBoss) ||
+            orangeBosses[0] ||
             enemies.current.find((e) => e.isMegaBoss) ||
             enemies.current.find((e) => e.isBoss);
           if (bossShip) {
@@ -4753,10 +5002,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               ? '#d946ef'
               : '#ef4444';
             const hudLabel = bossShip.isOrangeGiantBoss
-              ? 'BOSS GÉANT ORANGE'
+              ? orangeBosses.length > 1
+                ? `BOSS GÉANTS ORANGE (x${orangeBosses.length})`
+                : 'BOSS GÉANT ORANGE'
               : bossShip.isMegaBoss
               ? 'MÉGA BOSS'
               : 'BOSS INTERCEPTOR';
+
+            const curHp =
+              orangeBosses.length > 1
+                ? orangeBosses.reduce((sum, b) => sum + Math.max(0, b.hp), 0)
+                : bossShip.hp;
+            const totalMaxHp =
+              orangeBosses.length > 1
+                ? orangeBosses.reduce((sum, b) => sum + Math.max(1, b.maxHp), 0)
+                : bossShip.maxHp;
 
             // Background box
             ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
@@ -4766,7 +5026,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.strokeRect(canvas.width * 0.1, 40, canvas.width * 0.8, 22);
 
             // Progress bar
-            const pct = Math.max(0, Math.min(1, bossShip.hp / bossShip.maxHp));
+            const pct = Math.max(0, Math.min(1, curHp / totalMaxHp));
             ctx.fillStyle = hudColor;
             ctx.fillRect(canvas.width * 0.12, 43, (canvas.width * 0.76) * pct, 16);
 
@@ -4864,7 +5124,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.arc(0, 0, mineRadius, 0, Math.PI * 2);
           ctx.stroke();
 
-          const mineMaxCd = gameModeRef.current === 'raid' ? 22500 : 15000;
+          const mineMaxCd = 15000;
           const minePct = mineCooldown.current <= 0 ? 1 : (1 - mineCooldown.current / mineMaxCd);
           ctx.strokeStyle = '#facc15';
           ctx.lineWidth = 4;

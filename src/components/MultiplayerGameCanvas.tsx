@@ -155,6 +155,17 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
   // Time loop timers
   const lastShotTime = useRef(0);
   const lastHostSpawnTime = useRef(0);
+  const lastPosBroadcastTime = useRef(0);
+
+  const safeWsSend = (payload: unknown) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {
+        // Ignore transient socket send failures
+      }
+    }
+  };
 
   useEffect(() => {
     // Populate players map
@@ -202,13 +213,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
 
     // Keep socket alive with periodic JSON heartbeat during match
     const matchHeartbeat = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        try {
-          ws.send(JSON.stringify({ type: 'ping' }));
-        } catch {
-          // Ignore transient heartbeat errors
-        }
-      }
+      safeWsSend({ type: 'ping' });
     }, 15000);
 
     // Connect WS listener
@@ -442,10 +447,10 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
 
           // Add locally and sync
           hazards.current.push(newHazard);
-          ws.send(JSON.stringify({
+          safeWsSend({
             type: 'broadcast_room',
             payload: { type: 'spawn_hazard', hazard: newHazard }
-          }));
+          });
 
           // Spawn Gem sometimes
           if (Math.random() < 0.6) {
@@ -459,10 +464,10 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
               color: '#10b981'
             };
             gems.current.push(newGem);
-            ws.send(JSON.stringify({
+            safeWsSend({
               type: 'broadcast_room',
               payload: { type: 'spawn_gem', gem: newGem }
-            }));
+            });
           }
         }
       }
@@ -519,7 +524,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
                   myInvincibilityTimer.current = 1500; // 1.5s shield
 
                   const stillAlive = myLives.current > 0;
-                  ws.send(JSON.stringify({
+                  safeWsSend({
                     type: 'broadcast_room',
                     payload: {
                       type: 'hit',
@@ -529,7 +534,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
                       x: laser.x,
                       y: laser.y
                     }
-                  }));
+                  });
 
                   if (!stillAlive) {
                     setIsDead(true);
@@ -551,10 +556,10 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
               lasers.current.splice(idx, 1);
               h.hp -= laser.damage;
               
-              ws.send(JSON.stringify({
+              safeWsSend({
                 type: 'broadcast_room',
                 payload: { type: 'damage_hazard', id: h.id, hp: h.hp }
-              }));
+              });
 
               if (h.hp <= 0) {
                 createExplosion(h.x, h.y, h.color, 15);
@@ -600,7 +605,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
             createExplosion(myPos.current.x, myPos.current.y, '#ef4444', 20);
 
             const stillAlive = myLives.current > 0;
-            ws.send(JSON.stringify({
+            safeWsSend({
               type: 'broadcast_room',
               payload: {
                 type: 'hit',
@@ -610,7 +615,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
                 x: myPos.current.x,
                 y: myPos.current.y
               }
-            }));
+            });
 
             if (!stillAlive) {
               setIsDead(true);
@@ -647,10 +652,10 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
             myScore.current += gem.value === 5 ? 500 : 100;
             playSound('collect');
 
-            ws.send(JSON.stringify({
+            safeWsSend({
               type: 'broadcast_room',
               payload: { type: 'collect_gem', id: gem.id }
-            }));
+            });
           }
         }
       });
@@ -776,18 +781,22 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
         ctx.textAlign = 'center';
         ctx.fillText("Moi", myPos.current.x, myPos.current.y - 18);
 
-        // Constantly broadcast position to other clients
-        ws.send(JSON.stringify({
-          type: 'broadcast_room',
-          payload: {
-            type: 'pos',
-            x: myPos.current.x,
-            y: myPos.current.y,
-            lives: myLives.current,
-            score: myScore.current,
-            dead: isDead
-          }
-        }));
+        // Throttled broadcast position to other clients (~15Hz)
+        const nowPos = Date.now();
+        if (nowPos - lastPosBroadcastTime.current >= 65) {
+          lastPosBroadcastTime.current = nowPos;
+          safeWsSend({
+            type: 'broadcast_room',
+            payload: {
+              type: 'pos',
+              x: myPos.current.x,
+              y: myPos.current.y,
+              lives: myLives.current,
+              score: myScore.current,
+              dead: isDead
+            }
+          });
+        }
       }
 
       // 10. Check Win/Loss conditions
@@ -907,8 +916,8 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
       damage: 25
     });
 
-    // Sync via WS
-    ws.send(JSON.stringify({
+    // Sync via socket
+    safeWsSend({
       type: 'broadcast_room',
       payload: {
         type: 'shoot',
@@ -920,7 +929,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
         radius: 4,
         damage: 25
       }
-    }));
+    });
   };
 
   return (

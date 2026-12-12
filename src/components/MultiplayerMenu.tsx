@@ -50,11 +50,14 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   const wsRef = useRef<WebSocket | null>(null);
   const hasStartedRef = useRef(false);
   const isUnmountedRef = useRef(false);
+  const authConfirmedRef = useRef(false);
   const roomCodeRef = useRef<string | null>(null);
   const roomPlayersRef = useRef<PlayerInfo[]>([]);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
 
   const clearTimers = () => {
     if (reconnectTimerRef.current) {
@@ -65,17 +68,17 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
       clearInterval(heartbeatTimerRef.current);
       heartbeatTimerRef.current = null;
     }
+    if (connectTimeoutRef.current) {
+      clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
+    }
   };
 
-  const connectWebSocket = (isManualRetry = false) => {
-    if (isUnmountedRef.current || hasStartedRef.current) return;
-
-    if (isManualRetry) {
-      reconnectAttemptRef.current = 0;
+  const cleanupCurrentSocket = () => {
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
     }
-
-    clearTimers();
-
     if (wsRef.current) {
       try {
         wsRef.current.onopen = null;
@@ -90,6 +93,322 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
       }
       wsRef.current = null;
     }
+  };
+
+  const handleServerMessage = (rawData: string, targetSocket: WebSocket) => {
+    if (isUnmountedRef.current || wsRef.current !== targetSocket) return;
+    try {
+      const data = JSON.parse(rawData);
+
+      switch (data.type) {
+        case 'pong':
+          break;
+
+        case 'auth_ok':
+          authConfirmedRef.current = true;
+          if (connectTimeoutRef.current) {
+            clearTimeout(connectTimeoutRef.current);
+            connectTimeoutRef.current = null;
+          }
+          reconnectAttemptRef.current = 0;
+          setConnectionState('connected');
+          setErrorMsg('');
+          setStatusMsg(`Connecté au serveur (${data.username || username}) — OK`);
+          if (roomCodeRef.current) {
+            roomCodeRef.current = null;
+            roomPlayersRef.current = [];
+            setRoomCode(null);
+            setRoomPlayers([]);
+            setActivePane('selection');
+          }
+          break;
+
+        case 'online_players':
+          setOnlinePlayers((Array.isArray(data.players) ? data.players : []).filter((name: string) => name !== username));
+          break;
+
+        case 'open_rooms':
+          setOpenRooms(Array.isArray(data.rooms) ? data.rooms : []);
+          break;
+
+        case 'room_created':
+        case 'room_joined': {
+          const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
+          roomCodeRef.current = data.code || null;
+          roomPlayersRef.current = nextPlayers;
+          setRoomCode(data.code || null);
+          setRoomPlayers(nextPlayers);
+          setGameMode('coop');
+          setActivePane('lobby');
+          setErrorMsg('');
+          if (data.type === 'room_created') {
+            setStatusMsg(
+              data.isAutoWifi
+                ? `📡 Connecté au réseau local (Hôte : ${nextPlayers.find((p) => p.isHost)?.username || 'Inconnu'})`
+                : `Salon créé : CODE ${data.code}`
+            );
+          } else {
+            setStatusMsg(`Salon rejoint : CODE ${data.code}`);
+          }
+          playSound('powerup');
+          break;
+        }
+
+        case 'local_rooms_discovered':
+          setDiscoveredLanRooms(Array.isArray(data.rooms) ? data.rooms : []);
+          break;
+
+        case 'player_joined': {
+          const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
+          roomPlayersRef.current = nextPlayers;
+          setRoomPlayers(nextPlayers);
+          setStatusMsg(`${data.newPlayer} a rejoint le salon !`);
+          playSound('collect');
+          break;
+        }
+
+        case 'player_left': {
+          const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
+          roomPlayersRef.current = nextPlayers;
+          setRoomPlayers(nextPlayers);
+          setStatusMsg(`${data.username} a quitté le salon.`);
+          playSound('shield_break');
+          break;
+        }
+
+        case 'invited':
+          setInvitations((prev) => {
+            if (prev.some((inv) => inv.code === data.code)) return prev;
+            playSound('powerup');
+            return [...prev, { host: data.host, code: data.code, mode: data.mode === 'pvp' ? 'pvp' : 'coop' }];
+          });
+          break;
+
+        case 'game_started': {
+          playSound('powerup');
+          if (wsRef.current) {
+            hasStartedRef.current = true;
+            clearTimers();
+            const finalCode = data.code || roomCodeRef.current || '';
+            const finalPlayers: PlayerInfo[] =
+              Array.isArray(data.players) && data.players.length > 0
+                ? data.players
+                : roomPlayersRef.current;
+            const amIHost = finalPlayers.some((p) => p.username === username && p.isHost);
+
+            (wsRef.current as unknown as { __setFastPoll?: (fast: boolean) => void }).__setFastPoll?.(true);
+            wsRef.current.onmessage = null;
+            wsRef.current.onerror = null;
+            wsRef.current.onclose = null;
+            onStartMultiplayerGame('coop', finalCode, amIHost, finalPlayers, wsRef.current);
+          }
+          break;
+        }
+
+        case 'error':
+          setErrorMsg(data.message || 'Erreur du serveur multijoueur.');
+          playSound('shield_break');
+          break;
+
+        default:
+          break;
+      }
+    } catch (err) {
+      console.error("Error reading multiplayer server response", err);
+    }
+  };
+
+  const scheduleReconnect = (reasonText: string) => {
+    if (isUnmountedRef.current || hasStartedRef.current) return;
+    clearTimers();
+    const attempt = reconnectAttemptRef.current;
+    const delay = Math.min(8000, 1000 * Math.pow(2, attempt));
+    reconnectAttemptRef.current = attempt + 1;
+    setConnectionState('reconnecting');
+    setStatusMsg(`${reasonText} Reconnexion dans ${Math.round(delay / 1000)}s...`);
+
+    reconnectTimerRef.current = setTimeout(() => {
+      connectWebSocket(false);
+    }, delay);
+  };
+
+  const connectHttpBridge = async () => {
+    if (isUnmountedRef.current || hasStartedRef.current) return;
+
+    clearTimers();
+    cleanupCurrentSocket();
+
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+
+    setConnectionState('connecting');
+    setStatusMsg('Connexion sécurisée au serveur...');
+
+    try {
+      const res = await fetch('/api/mp/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (!data?.ok || !data?.sessionId) {
+        throw new Error(data?.error || 'Réponse serveur invalide');
+      }
+
+      if (isUnmountedRef.current || controller.signal.aborted) {
+        fetch('/api/mp/disconnect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: data.sessionId }),
+          keepalive: true,
+        }).catch(() => {});
+        return;
+      }
+
+      const sessionId: string = data.sessionId;
+      let closed = false;
+      let pollTimer: ReturnType<typeof setTimeout> | null = null;
+      let pollDelayMs = 400;
+      let consecutiveFailures = 0;
+
+      const dispatchIncoming = (messages: unknown[]) => {
+        if (!Array.isArray(messages) || closed) return;
+        for (const msg of messages) {
+          if (closed) break;
+          const fn = bridgeSocket.onmessage;
+          if (fn) {
+            fn({ data: JSON.stringify(msg) } as MessageEvent);
+          }
+        }
+      };
+
+      const pollLoop = async () => {
+        if (closed || controller.signal.aborted) return;
+        try {
+          const pollRes = await fetch(`/api/mp/poll?sessionId=${encodeURIComponent(sessionId)}`, {
+            signal: controller.signal,
+          });
+          if (!pollRes.ok) {
+            throw new Error(`Poll HTTP ${pollRes.status}`);
+          }
+          const pollData = await pollRes.json();
+          if (!pollData?.ok) {
+            throw new Error('Session expirée');
+          }
+          consecutiveFailures = 0;
+          dispatchIncoming(pollData.messages || []);
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || closed) return;
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 3) {
+            closed = true;
+            bridgeSocket.readyState = WebSocket.CLOSED;
+            bridgeSocket.onclose?.({} as CloseEvent);
+            return;
+          }
+        }
+        if (!closed && !controller.signal.aborted) {
+          pollTimer = setTimeout(pollLoop, pollDelayMs);
+        }
+      };
+
+      const bridgeSocket = {
+        readyState: WebSocket.OPEN as number,
+        onopen: null as ((ev: Event) => void) | null,
+        onmessage: null as ((ev: MessageEvent) => void) | null,
+        onerror: null as ((ev: Event) => void) | null,
+        onclose: null as ((ev: CloseEvent) => void) | null,
+        __setFastPoll: (fast: boolean) => {
+          pollDelayMs = fast ? 75 : 400;
+        },
+        send: (rawPayload: string) => {
+          if (closed) return;
+          try {
+            const payload = JSON.parse(rawPayload);
+            fetch('/api/mp/send', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sessionId, payload }),
+              signal: controller.signal,
+            })
+              .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Send HTTP ${r.status}`))))
+              .then((sendData) => {
+                if (sendData?.ok && Array.isArray(sendData.messages)) {
+                  dispatchIncoming(sendData.messages);
+                }
+              })
+              .catch((err: any) => {
+                if (err?.name === 'AbortError' || closed) return;
+              });
+          } catch {
+            // Ignore malformed JSON send
+          }
+        },
+        close: () => {
+          if (closed) return;
+          closed = true;
+          bridgeSocket.readyState = WebSocket.CLOSED;
+          if (pollTimer) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+          }
+          controller.abort();
+          fetch('/api/mp/disconnect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId }),
+            keepalive: true,
+          }).catch(() => {});
+        },
+      };
+
+      const socketAsWs = bridgeSocket as unknown as WebSocket;
+      wsRef.current = socketAsWs;
+      authConfirmedRef.current = false;
+
+      bridgeSocket.onmessage = (event) => {
+        handleServerMessage(String(event.data), socketAsWs);
+      };
+      bridgeSocket.onerror = () => {
+        if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== socketAsWs) return;
+        setErrorMsg('Connexion instable avec le serveur. Reconnexion automatique...');
+      };
+      bridgeSocket.onclose = () => {
+        if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== socketAsWs) return;
+        scheduleReconnect('Serveur déconnecté.');
+      };
+
+      if (Array.isArray(data.messages)) {
+        dispatchIncoming(data.messages);
+      }
+      bridgeSocket.send(JSON.stringify({ type: 'get_online_players' }));
+      bridgeSocket.send(JSON.stringify({ type: 'get_open_rooms' }));
+      bridgeSocket.send(JSON.stringify({ type: 'discover_local_rooms' }));
+
+      pollTimer = setTimeout(pollLoop, pollDelayMs);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || isUnmountedRef.current || hasStartedRef.current) return;
+      setErrorMsg('Impossible de joindre le serveur multijoueur.');
+      scheduleReconnect('Serveur inaccessible.');
+    }
+  };
+
+  const connectWebSocket = (isManualRetry = false) => {
+    if (isUnmountedRef.current || hasStartedRef.current) return;
+
+    if (isManualRetry) {
+      reconnectAttemptRef.current = 0;
+    }
+
+    clearTimers();
+    cleanupCurrentSocket();
+    authConfirmedRef.current = false;
 
     setConnectionState(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
     setStatusMsg(reconnectAttemptRef.current > 0 ? 'Reconnexion au serveur en cours...' : 'Connexion au serveur...');
@@ -101,25 +420,32 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     try {
       ws = new WebSocket(wsUrl);
     } catch {
-      setConnectionState('disconnected');
-      setErrorMsg('Impossible de joindre le serveur multijoueur.');
+      void connectHttpBridge();
       return;
     }
 
     wsRef.current = ws;
 
+    // Fallback immediately to HTTP Realtime Bridge if WS handshake or auth_ok takes too long
+    connectTimeoutRef.current = setTimeout(() => {
+      if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== ws || authConfirmedRef.current) {
+        return;
+      }
+      void connectHttpBridge();
+    }, 2200);
+
     ws.onopen = () => {
       if (isUnmountedRef.current || wsRef.current !== ws) return;
-
-      reconnectAttemptRef.current = 0;
-      setConnectionState('connected');
-      setErrorMsg('');
-      setStatusMsg('Connecté au serveur de combat !');
-
-      ws.send(JSON.stringify({ type: 'auth', username }));
-      ws.send(JSON.stringify({ type: 'get_online_players' }));
-      ws.send(JSON.stringify({ type: 'get_open_rooms' }));
-      ws.send(JSON.stringify({ type: 'discover_local_rooms' }));
+      setStatusMsg('Authentification pilote en cours...');
+      try {
+        ws.send(JSON.stringify({ type: 'auth', username }));
+        ws.send(JSON.stringify({ type: 'get_online_players' }));
+        ws.send(JSON.stringify({ type: 'get_open_rooms' }));
+        ws.send(JSON.stringify({ type: 'discover_local_rooms' }));
+      } catch {
+        void connectHttpBridge();
+        return;
+      }
 
       heartbeatTimerRef.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -133,121 +459,16 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     };
 
     ws.onmessage = (event) => {
-      if (isUnmountedRef.current || wsRef.current !== ws) return;
-      try {
-        const data = JSON.parse(event.data);
-        
-        switch (data.type) {
-          case 'pong':
-            break;
-
-          case 'auth_ok':
-            if (roomCodeRef.current) {
-              roomCodeRef.current = null;
-              roomPlayersRef.current = [];
-              setRoomCode(null);
-              setRoomPlayers([]);
-              setActivePane('selection');
-            }
-            break;
-
-          case 'online_players':
-            setOnlinePlayers((Array.isArray(data.players) ? data.players : []).filter((name: string) => name !== username));
-            break;
-
-          case 'open_rooms':
-            setOpenRooms(Array.isArray(data.rooms) ? data.rooms : []);
-            break;
-
-          case 'room_created':
-          case 'room_joined': {
-            const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
-            roomCodeRef.current = data.code || null;
-            roomPlayersRef.current = nextPlayers;
-            setRoomCode(data.code || null);
-            setRoomPlayers(nextPlayers);
-            setGameMode(data.mode === 'pvp' ? 'pvp' : 'coop');
-            setActivePane('lobby');
-            setErrorMsg('');
-            if (data.type === 'room_created') {
-              setStatusMsg(
-                data.isAutoWifi
-                  ? `📡 Connecté au réseau local (Hôte : ${nextPlayers.find((p) => p.isHost)?.username || 'Inconnu'})`
-                  : `Salon créé : CODE ${data.code}`
-              );
-            } else {
-              setStatusMsg(`Salon rejoint : CODE ${data.code}`);
-            }
-            playSound('powerup');
-            break;
-          }
-
-          case 'local_rooms_discovered':
-            setDiscoveredLanRooms(Array.isArray(data.rooms) ? data.rooms : []);
-            break;
-
-          case 'player_joined': {
-            const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
-            roomPlayersRef.current = nextPlayers;
-            setRoomPlayers(nextPlayers);
-            setStatusMsg(`${data.newPlayer} a rejoint le salon !`);
-            playSound('collect');
-            break;
-          }
-
-          case 'player_left': {
-            const nextPlayers: PlayerInfo[] = Array.isArray(data.players) ? data.players : [];
-            roomPlayersRef.current = nextPlayers;
-            setRoomPlayers(nextPlayers);
-            setStatusMsg(`${data.username} a quitté le salon.`);
-            playSound('shield_break');
-            break;
-          }
-
-          case 'invited':
-            setInvitations((prev) => {
-              if (prev.some((inv) => inv.code === data.code)) return prev;
-              playSound('powerup');
-              return [...prev, { host: data.host, code: data.code, mode: data.mode }];
-            });
-            break;
-
-          case 'game_started': {
-            playSound('powerup');
-            if (wsRef.current) {
-              hasStartedRef.current = true;
-              clearTimers();
-              const finalCode = data.code || roomCodeRef.current || '';
-              const finalPlayers: PlayerInfo[] =
-                Array.isArray(data.players) && data.players.length > 0
-                  ? data.players
-                  : roomPlayersRef.current;
-              const amIHost = finalPlayers.some((p) => p.username === username && p.isHost);
-
-              wsRef.current.onmessage = null;
-              wsRef.current.onerror = null;
-              wsRef.current.onclose = null;
-              onStartMultiplayerGame(data.mode === 'pvp' ? 'pvp' : 'coop', finalCode, amIHost, finalPlayers, wsRef.current);
-            }
-            break;
-          }
-
-          case 'error':
-            setErrorMsg(data.message || 'Erreur du serveur multijoueur.');
-            playSound('shield_break');
-            break;
-            
-          default:
-            break;
-        }
-      } catch (err) {
-        console.error("Error reading websocket response", err);
-      }
+      handleServerMessage(String(event.data), ws);
     };
 
     ws.onerror = () => {
       if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== ws) return;
-      setErrorMsg('Connexion instable avec le serveur. Reconnexion automatique...');
+      if (!authConfirmedRef.current) {
+        void connectHttpBridge();
+      } else {
+        setErrorMsg('Connexion instable avec le serveur. Reconnexion automatique...');
+      }
     };
 
     ws.onclose = () => {
@@ -256,20 +477,15 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
         clearInterval(heartbeatTimerRef.current);
         heartbeatTimerRef.current = null;
       }
-
-      const attempt = reconnectAttemptRef.current;
-      const delay = Math.min(8000, 1000 * Math.pow(2, attempt));
-      reconnectAttemptRef.current = attempt + 1;
-      setConnectionState('reconnecting');
-      setStatusMsg(`Serveur déconnecté. Reconnexion dans ${Math.round(delay / 1000)}s...`);
-
-      reconnectTimerRef.current = setTimeout(() => {
-        connectWebSocket(false);
-      }, delay);
+      if (!authConfirmedRef.current) {
+        void connectHttpBridge();
+      } else {
+        scheduleReconnect('Serveur déconnecté.');
+      }
     };
   };
 
-  // Initialize resilient WebSocket connection when entering Multiplayer
+  // Initialize resilient connection when entering Multiplayer
   useEffect(() => {
     isUnmountedRef.current = false;
     hasStartedRef.current = false;
@@ -278,18 +494,8 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     return () => {
       isUnmountedRef.current = true;
       clearTimers();
-      if (wsRef.current && !hasStartedRef.current) {
-        try {
-          wsRef.current.onopen = null;
-          wsRef.current.onmessage = null;
-          wsRef.current.onerror = null;
-          wsRef.current.onclose = null;
-          if (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING) {
-            wsRef.current.close();
-          }
-        } catch {
-          // Ignore close errors on unmount
-        }
+      if (!hasStartedRef.current) {
+        cleanupCurrentSocket();
       }
     };
   }, [username]);
@@ -322,7 +528,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     
     wsRef.current.send(JSON.stringify({
       type: 'join_or_create_local',
-      mode: gameMode,
+      mode: 'coop',
       shipId: selectedShipId
     }));
   };
@@ -336,7 +542,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     setErrorMsg('');
     wsRef.current.send(JSON.stringify({
       type: 'create_room',
-      mode: gameMode,
+      mode: 'coop',
       shipId: selectedShipId
     }));
   };
@@ -375,7 +581,11 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   // Action: Accept Invite
   const handleAcceptInvite = (inv: { host: string; code: string; mode: 'coop' | 'pvp' }) => {
     setInvitations((prev) => prev.filter((i) => i.code !== inv.code));
-    setGameMode(inv.mode);
+    if (inv.mode === 'pvp') {
+      setErrorMsg('Le mode Affrontement (PvP) est Coming Soon.');
+      return;
+    }
+    setGameMode('coop');
     handleJoinRoom(inv.code);
   };
 
@@ -435,7 +645,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
       {/* Connection and System Status Indicators */}
       {statusMsg && (
-        <div className="my-1.5 px-3 py-1 bg-slate-900/60 border border-slate-800 rounded-xl text-[10px] font-bold text-slate-300 flex items-center justify-between gap-2 shrink-0 animate-fade-in">
+        <div className="my-1.5 px-3 py-1.5 bg-slate-900/70 border border-slate-800 rounded-xl text-[10px] font-bold text-slate-300 flex items-center justify-between gap-2 shrink-0 animate-fade-in">
           <div className="flex items-center gap-1.5">
             <div
               className={`w-2 h-2 rounded-full ${
@@ -448,7 +658,11 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
             />
             <span>{statusMsg}</span>
           </div>
-          {connectionState !== 'connected' && (
+          {connectionState === 'connected' ? (
+            <span className="px-2 py-0.5 bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 rounded-lg text-[9px] font-orbitron uppercase tracking-wider shrink-0">
+              OK
+            </span>
+          ) : (
             <button
               onClick={() => {
                 playSound('collect');
@@ -530,28 +744,19 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                       playSound('collect');
                       setGameMode('coop');
                     }}
-                    className={`py-2.5 rounded-xl border font-orbitron font-extrabold text-[11px] flex flex-col items-center justify-center cursor-pointer transition-all ${
-                      gameMode === 'coop'
-                        ? 'bg-cyan-950/40 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.15)]'
-                        : 'bg-slate-950/50 border-slate-850 text-slate-500 hover:text-slate-300'
-                    }`}
+                    className="py-2.5 rounded-xl border font-orbitron font-extrabold text-[11px] flex flex-col items-center justify-center cursor-pointer transition-all bg-cyan-950/40 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.15)]"
                   >
                     <span className="text-base">🤝 COOPÉRATIF</span>
                     <span className="text-[8px] opacity-65 uppercase font-bold tracking-widest mt-0.5">Combat côte-à-côte</span>
                   </button>
                   <button
-                    onClick={() => {
-                      playSound('collect');
-                      setGameMode('pvp');
-                    }}
-                    className={`py-2.5 rounded-xl border font-orbitron font-extrabold text-[11px] flex flex-col items-center justify-center cursor-pointer transition-all ${
-                      gameMode === 'pvp'
-                        ? 'bg-pink-950/40 border-pink-500 text-pink-300 shadow-[0_0_10px_rgba(236,72,153,0.15)]'
-                        : 'bg-slate-950/50 border-slate-850 text-slate-500 hover:text-slate-300'
-                    }`}
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="py-2.5 rounded-xl border font-orbitron font-extrabold text-[11px] flex flex-col items-center justify-center bg-slate-950/50 border-slate-800 text-slate-500 opacity-65 cursor-not-allowed"
                   >
                     <span className="text-base">⚔️ AFFRONTEMENT (PVP)</span>
-                    <span className="text-[8px] opacity-65 uppercase font-bold tracking-widest mt-0.5">Vous contre votre ami</span>
+                    <span className="text-[9px] text-amber-400 uppercase font-black tracking-widest mt-0.5">Coming Soon</span>
                   </button>
                 </div>
 
