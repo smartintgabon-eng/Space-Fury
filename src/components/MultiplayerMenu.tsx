@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Users, X, Plus, Key, LogIn, Sparkles, Send, Shield, Zap, AlertCircle, HelpCircle, RefreshCw, Wifi, Radio } from 'lucide-react';
 import { playSound } from '../utils/audio';
+import { createPeerJsMultiplayerSocket } from '../utils/peerMultiplayer';
 
 interface PlayerInfo {
   username: string;
@@ -46,6 +47,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   const [roomPlayers, setRoomPlayers] = useState<PlayerInfo[]>([]);
   const [invitations, setInvitations] = useState<{ host: string; code: string; mode: 'coop' | 'pvp' }[]>([]);
   const [discoveredLanRooms, setDiscoveredLanRooms] = useState<{ code: string; mode: 'coop' | 'pvp'; hostName: string; playerCount: number }[]>([]);
+  const [isCloudP2PMode, setIsCloudP2PMode] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const hasStartedRef = useRef(false);
@@ -104,16 +106,22 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
         case 'pong':
           break;
 
-        case 'auth_ok':
+        case 'auth_ok': {
           authConfirmedRef.current = true;
           if (connectTimeoutRef.current) {
             clearTimeout(connectTimeoutRef.current);
             connectTimeoutRef.current = null;
           }
           reconnectAttemptRef.current = 0;
+          const isP2P = Boolean((targetSocket as unknown as { __isP2P?: boolean }).__isP2P);
+          setIsCloudP2PMode(isP2P);
           setConnectionState('connected');
           setErrorMsg('');
-          setStatusMsg(`Connecté au serveur (${data.username || username}) — OK`);
+          setStatusMsg(
+            isP2P
+              ? `Connecté (Cloud Vercel P2P • ${data.username || username}) — OK`
+              : `Connecté au serveur (${data.username || username}) — OK`
+          );
           if (roomCodeRef.current) {
             roomCodeRef.current = null;
             roomPlayersRef.current = [];
@@ -122,6 +130,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
             setActivePane('selection');
           }
           break;
+        }
 
         case 'online_players':
           setOnlinePlayers((Array.isArray(data.players) ? data.players : []).filter((name: string) => name !== username));
@@ -232,12 +241,61 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     }, delay);
   };
 
+  const getServerEndpoints = () => {
+    const rawCustomUrl = ((import.meta as any).env?.VITE_MP_SERVER_URL as string | undefined)?.trim() || '';
+    const apiBase = rawCustomUrl ? rawCustomUrl.replace(/\/+$/, '') : '';
+    let wsUrl: string;
+    if (apiBase) {
+      wsUrl = `${apiBase.replace(/^http/i, 'ws')}/multiplayer`;
+    } else {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${protocol}//${window.location.host}/multiplayer`;
+    }
+    return { apiBase, wsUrl };
+  };
+
+  const connectCloudP2P = () => {
+    if (isUnmountedRef.current || hasStartedRef.current) return;
+
+    clearTimers();
+    cleanupCurrentSocket();
+    authConfirmedRef.current = false;
+    setIsCloudP2PMode(true);
+    setConnectionState(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
+    setStatusMsg('Connexion au réseau Cloud Vercel (P2P)...');
+
+    const p2pSocket = createPeerJsMultiplayerSocket(username);
+    wsRef.current = p2pSocket;
+
+    p2pSocket.onopen = () => {
+      if (isUnmountedRef.current || wsRef.current !== p2pSocket) return;
+      setStatusMsg(`Connecté (Cloud Vercel P2P • ${username}) — OK`);
+    };
+
+    p2pSocket.onmessage = (event) => {
+      handleServerMessage(String(event.data), p2pSocket);
+    };
+
+    p2pSocket.onerror = () => {
+      if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== p2pSocket) return;
+      if (authConfirmedRef.current) {
+        setErrorMsg('Connexion Cloud P2P instable. Reconnexion automatique...');
+      }
+    };
+
+    p2pSocket.onclose = () => {
+      if (isUnmountedRef.current || hasStartedRef.current || wsRef.current !== p2pSocket) return;
+      scheduleReconnect('Réseau Cloud P2P indisponible.');
+    };
+  };
+
   const connectHttpBridge = async () => {
     if (isUnmountedRef.current || hasStartedRef.current) return;
 
     clearTimers();
     cleanupCurrentSocket();
 
+    const { apiBase } = getServerEndpoints();
     const controller = new AbortController();
     activeAbortRef.current = controller;
 
@@ -245,15 +303,19 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     setStatusMsg('Connexion sécurisée au serveur...');
 
     try {
-      const res = await fetch('/api/mp/connect', {
+      const res = await fetch(`${apiBase}/api/mp/connect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username }),
         signal: controller.signal,
       });
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        if (!isUnmountedRef.current && !hasStartedRef.current && !controller.signal.aborted) {
+          connectCloudP2P();
+        }
+        return;
       }
 
       const data = await res.json();
@@ -262,7 +324,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
       }
 
       if (isUnmountedRef.current || controller.signal.aborted) {
-        fetch('/api/mp/disconnect', {
+        fetch(`${apiBase}/api/mp/disconnect`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sessionId: data.sessionId }),
@@ -291,7 +353,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
       const pollLoop = async () => {
         if (closed || controller.signal.aborted) return;
         try {
-          const pollRes = await fetch(`/api/mp/poll?sessionId=${encodeURIComponent(sessionId)}`, {
+          const pollRes = await fetch(`${apiBase}/api/mp/poll?sessionId=${encodeURIComponent(sessionId)}`, {
             signal: controller.signal,
           });
           if (!pollRes.ok) {
@@ -331,7 +393,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
           if (closed) return;
           try {
             const payload = JSON.parse(rawPayload);
-            fetch('/api/mp/send', {
+            fetch(`${apiBase}/api/mp/send`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ sessionId, payload }),
@@ -359,7 +421,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
             pollTimer = null;
           }
           controller.abort();
-          fetch('/api/mp/disconnect', {
+          fetch(`${apiBase}/api/mp/disconnect`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionId }),
@@ -394,12 +456,11 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
       pollTimer = setTimeout(pollLoop, pollDelayMs);
     } catch (err: any) {
       if (err?.name === 'AbortError' || isUnmountedRef.current || hasStartedRef.current) return;
-      setErrorMsg('Impossible de joindre le serveur multijoueur.');
-      scheduleReconnect('Serveur inaccessible.');
+      connectCloudP2P();
     }
   };
 
-  const connectWebSocket = (isManualRetry = false) => {
+  const connectWebSocket = async (isManualRetry = false) => {
     if (isUnmountedRef.current || hasStartedRef.current) return;
 
     if (isManualRetry) {
@@ -413,8 +474,42 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     setConnectionState(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
     setStatusMsg(reconnectAttemptRef.current > 0 ? 'Reconnexion au serveur en cours...' : 'Connexion au serveur...');
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/multiplayer`;
+    const { apiBase, wsUrl } = getServerEndpoints();
+
+    // Probe /api/health to detect whether a SpaceFury backend is present (AI Studio / custom server)
+    // or if we are running on a static host like Vercel (switch cleanly to Cloud P2P).
+    const healthAbort = new AbortController();
+    activeAbortRef.current = healthAbort;
+    const healthTimeout = setTimeout(() => healthAbort.abort(), 1400);
+    let hasDedicatedServer = false;
+
+    try {
+      const healthRes = await fetch(`${apiBase}/api/health`, {
+        signal: healthAbort.signal,
+        cache: 'no-store',
+      });
+      const contentType = healthRes.headers.get('content-type') || '';
+      if (healthRes.ok && contentType.includes('application/json')) {
+        const healthData = await healthRes.json();
+        hasDedicatedServer = healthData?.status === 'ok';
+      }
+    } catch {
+      hasDedicatedServer = false;
+    } finally {
+      clearTimeout(healthTimeout);
+      if (activeAbortRef.current === healthAbort) {
+        activeAbortRef.current = null;
+      }
+    }
+
+    if (isUnmountedRef.current || hasStartedRef.current) return;
+
+    if (!hasDedicatedServer) {
+      connectCloudP2P();
+      return;
+    }
+
+    setIsCloudP2PMode(false);
 
     let ws: WebSocket;
     try {
@@ -818,7 +913,9 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
                 {openRooms.length === 0 ? (
                   <div className="bg-slate-950/50 border border-slate-850 p-2.5 rounded-xl text-center text-[10px] text-slate-500 font-medium">
-                    Aucun salon ouvert pour le moment. Créez-en un ci-dessus !
+                    {isCloudP2PMode
+                      ? 'Mode Cloud Vercel P2P actif : créez un salon ci-dessus puis partagez son Code à 5 caractères !'
+                      : 'Aucun salon ouvert pour le moment. Créez-en un ci-dessus !'}
                   </div>
                 ) : (
                   <div className="space-y-1.5 max-h-[130px] overflow-y-auto">
@@ -986,8 +1083,10 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                   </span>
                   
                   {onlinePlayers.length === 0 ? (
-                    <div className="text-center py-2 text-[10.5px] text-slate-600 font-medium bg-slate-950/50 rounded-xl">
-                      Aucun ami disponible en ligne pour l'instant...
+                    <div className="text-center py-2 text-[10.5px] text-slate-600 font-medium bg-slate-950/50 rounded-xl px-2">
+                      {isCloudP2PMode
+                        ? 'En mode Cloud Vercel P2P, partagez directement le code du salon ci-dessus avec vos amis.'
+                        : 'Aucun ami disponible en ligne pour l\'instant...'}
                     </div>
                   ) : (
                     <div className="space-y-2 max-h-[140px] overflow-y-auto">
