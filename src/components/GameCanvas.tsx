@@ -6,6 +6,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Star, Hazard, Gem, PowerUp, Particle, Ship, UpgradesState, PowerUpType, GameMode } from '../types';
 import { playSound } from '../utils/audio';
+import { getGemSpawnIntervalMs } from '../utils/gameCombat';
 
 // Dynamic projectile schemas
 interface Laser {
@@ -2463,7 +2464,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        const gemInterval = 1500;
+        const gemInterval = getGemSpawnIntervalMs(gameModeRef.current);
 
         // A. SPAWN OBSTACLE HAZARDS (ASTEROIDS, COMETS, SPACE DEBRIS)
         if (timestamp - lastSpawnTime.current > obstacleSpawnInterval) {

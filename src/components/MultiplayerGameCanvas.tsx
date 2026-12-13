@@ -46,6 +46,7 @@ import {
   Enemy,
   EnemyLaser,
   EnemyMine,
+  getGemSpawnIntervalMs,
   getMagnetRadiusPx,
   getNextPowerupIntervalMs,
   getOrangeGiantBossHp,
@@ -1866,7 +1867,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
           }
 
           // Spawn Gems
-          if (timestamp - lastGemSpawnTime.current > 1500) {
+          if (timestamp - lastGemSpawnTime.current > getGemSpawnIntervalMs(gameModeRef.current)) {
             lastGemSpawnTime.current = timestamp;
             const gemDice = Math.random();
             let gemType: 'emerald' | 'sapphire' | 'ruby' = 'emerald';

@@ -184,6 +184,10 @@ export function getNextPowerupIntervalMs(
   return baseInterval * shootRarityMult;
 }
 
+export function getGemSpawnIntervalMs(_gameMode: GameMode): number {
+  return 1500;
+}
+
 export function getTalentCooldownMs(shipId: string): number {
   switch (shipId) {
     case 'neon-cyan': return 10000;
