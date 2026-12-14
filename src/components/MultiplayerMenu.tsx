@@ -46,6 +46,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 }) => {
   const [activePane, setActivePane] = useState<'selection' | 'lobby'>('selection');
   const [gameMode, setGameMode] = useState<'coop' | 'pvp'>('coop');
+  const [createGameMode, setCreateGameMode] = useState<GameMode>('infinite');
   const [coopGameMode, setCoopGameMode] = useState<GameMode>('infinite');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [roomNameInput, setRoomNameInput] = useState('');
@@ -59,7 +60,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [roomName, setRoomName] = useState<string | null>(null);
   const [roomPlayers, setRoomPlayers] = useState<PlayerInfo[]>([]);
-  const [invitations, setInvitations] = useState<{ host: string; code: string; roomName?: string; mode: 'coop' | 'pvp' }[]>([]);
+  const [invitations, setInvitations] = useState<{ host: string; code: string; roomName?: string; mode: 'coop' | 'pvp'; gameMode?: GameMode }[]>([]);
   const [discoveredLanRooms, setDiscoveredLanRooms] = useState<{ code: string; roomName?: string; mode: 'coop' | 'pvp'; gameMode?: GameMode; hostName: string; playerCount: number }[]>([]);
   const [isCloudP2PMode, setIsCloudP2PMode] = useState(false);
 
@@ -245,6 +246,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                 code: data.code,
                 roomName: data.roomName,
                 mode: data.mode === 'pvp' ? 'pvp' : 'coop',
+                gameMode: data.gameMode === 'raid' ? 'raid' : 'infinite',
               },
             ];
           });
@@ -261,7 +263,12 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                 ? data.players
                 : roomPlayersRef.current;
             const amIHost = finalPlayers.some((p) => p.username === username && p.isHost);
-            const finalGameMode: GameMode = data.gameMode === 'raid' ? 'raid' : coopGameModeRef.current;
+            const finalGameMode: GameMode =
+              data.gameMode === 'raid'
+                ? 'raid'
+                : data.gameMode === 'infinite'
+                  ? 'infinite'
+                  : coopGameModeRef.current;
 
             (wsRef.current as unknown as { __setFastPoll?: (fast: boolean) => void }).__setFastPoll?.(true);
             wsRef.current.onmessage = null;
@@ -670,6 +677,12 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     return () => clearInterval(intervalId);
   }, [activePane, connectionState]);
 
+  useEffect(() => {
+    if (shipUpgradeLevel < 2 && createGameMode === 'raid') {
+      setCreateGameMode('infinite');
+    }
+  }, [shipUpgradeLevel, createGameMode]);
+
   // Action: Connect via local wifi/hotspot automatically
   const handleAutoConnectLocal = () => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -680,10 +693,12 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     setStatusMsg('Recherche et connexion automatique réseau local...');
     playSound('collect');
     const chosenRoomName = roomNameInput.trim() || `Salon de ${username}`;
+    const initialMode: GameMode = shipUpgradeLevel >= 2 ? createGameMode : 'infinite';
 
     wsRef.current.send(JSON.stringify({
       type: 'join_or_create_local',
       mode: 'coop',
+      gameMode: initialMode,
       roomName: chosenRoomName,
       shipId: selectedShipId,
       shipLevel: shipUpgradeLevel,
@@ -698,10 +713,12 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
     }
     setErrorMsg('');
     const chosenRoomName = roomNameInput.trim() || `Salon de ${username}`;
+    const initialMode: GameMode = shipUpgradeLevel >= 2 ? createGameMode : 'infinite';
     setStatusMsg(`Création du salon « ${chosenRoomName} » en cours...`);
     wsRef.current.send(JSON.stringify({
       type: 'create_room',
       mode: 'coop',
+      gameMode: initialMode,
       roomName: chosenRoomName,
       shipId: selectedShipId,
       shipLevel: shipUpgradeLevel,
@@ -744,7 +761,10 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   };
 
   // Action: Accept Invite
-  const handleAcceptInvite = (inv: { host: string; code: string; roomName?: string; mode: 'coop' | 'pvp' }) => {
+  const handleAcceptInvite = (inv: { host: string; code: string; roomName?: string; mode: 'coop' | 'pvp'; gameMode?: GameMode }) => {
+    if (inv.gameMode === 'raid' && shipUpgradeLevel < 2) {
+      return;
+    }
     setInvitations((prev) => prev.filter((i) => i.code !== inv.code));
     if (inv.mode === 'pvp') {
       setErrorMsg('Le mode Affrontement (PvP) est Coming Soon.');
@@ -777,7 +797,7 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
   // Action: Start Game (Host only)
   const handleStartGame = () => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !roomCode) return;
-    const finalMode: GameMode = allShipsRaidReady && coopGameMode === 'raid' ? 'raid' : 'infinite';
+    const finalMode: GameMode = allShipsRaidReady && coopGameModeRef.current === 'raid' ? 'raid' : 'infinite';
     wsRef.current.send(JSON.stringify({
       type: 'start_game',
       gameMode: finalMode,
@@ -806,7 +826,13 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
 
   const currentHost = roomPlayers.find((p) => p.isHost);
   const isMeHost = currentHost?.username === username;
+  const isLocalShipRaidReady = shipUpgradeLevel >= 2;
   const allShipsRaidReady = roomPlayers.length > 0 && roomPlayers.every((p) => (p.shipLevel ?? 0) >= 2);
+  const normalizedCodeInput = roomCodeInput.toUpperCase().trim();
+  const matchedCodeRoom = normalizedCodeInput
+    ? [...openRooms, ...discoveredLanRooms].find((r) => r.code.toUpperCase() === normalizedCodeInput)
+    : undefined;
+  const isCodeJoinRaidBlocked = Boolean(matchedCodeRoom && matchedCodeRoom.gameMode === 'raid' && !isLocalShipRaidReady);
 
   return (
     <div className="absolute inset-0 bg-slate-950/95 z-40 flex flex-col justify-between p-6 font-rajdhani overflow-y-auto">
@@ -886,35 +912,57 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                   <span className="text-[10px] text-yellow-500 font-black uppercase tracking-widest block text-left ml-1 animate-pulse">
                     🔔 INVITATIONS EN ATTENTE ({invitations.length}) :
                   </span>
-                  {invitations.map((inv) => (
-                    <div
-                      key={inv.code}
-                      className="bg-gradient-to-r from-yellow-950/45 to-slate-900 border border-yellow-500/35 p-3 rounded-2xl flex justify-between items-center shadow-lg shadow-yellow-500/5 animate-bounce"
-                    >
-                      <div className="text-left">
-                        <span className="text-yellow-400 font-bold font-orbitron text-xs">
-                          🚀 {inv.roomName || `Salon de ${inv.host}`}
-                        </span>
-                        <span className="text-slate-400 text-[10px] block font-semibold mt-0.5">
-                          Hôte : {inv.host} • {inv.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} (Code: {inv.code})
-                        </span>
+                  {invitations.map((inv) => {
+                    const isInvRaid = inv.gameMode === 'raid';
+                    const isInvRaidBlocked = isInvRaid && !isLocalShipRaidReady;
+                    return (
+                      <div
+                        key={inv.code}
+                        className="bg-gradient-to-r from-yellow-950/45 to-slate-900 border border-yellow-500/35 p-3 rounded-2xl flex justify-between items-center shadow-lg shadow-yellow-500/5 animate-bounce"
+                      >
+                        <div className="text-left">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-yellow-400 font-bold font-orbitron text-xs">
+                              🚀 {inv.roomName || `Salon de ${inv.host}`}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8.5px] font-orbitron font-black uppercase ${
+                                isInvRaid
+                                  ? 'bg-red-950/80 text-red-300 border border-red-500/45'
+                                  : 'bg-cyan-950/70 text-cyan-300 border border-cyan-500/35'
+                              }`}
+                            >
+                              {isInvRaid ? <Skull className="w-2.5 h-2.5" /> : <InfinityIcon className="w-2.5 h-2.5" />}
+                              {isInvRaid ? 'Raid' : 'Classique'}
+                            </span>
+                          </div>
+                          <span className="text-slate-400 text-[10px] block font-semibold mt-0.5">
+                            Hôte : {inv.host} • {inv.mode === 'coop' ? '🤝 COOP' : '⚔️ PVP'} (Code: {inv.code})
+                          </span>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleDeclineInvite(inv.code)}
+                            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
+                          >
+                            Refuser
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isInvRaidBlocked}
+                            onClick={isInvRaidBlocked ? undefined : () => handleAcceptInvite(inv)}
+                            className={`px-3 py-1.5 rounded-lg text-[10px] font-black font-orbitron transition-all ${
+                              isInvRaidBlocked
+                                ? 'bg-red-600/85 border border-red-400/60 text-white/90 cursor-not-allowed'
+                                : 'bg-yellow-500 hover:bg-yellow-400 text-slate-950 cursor-pointer'
+                            }`}
+                          >
+                            Rejoindre
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleDeclineInvite(inv.code)}
-                          className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
-                        >
-                          Refuser
-                        </button>
-                        <button
-                          onClick={() => handleAcceptInvite(inv)}
-                          className="px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-slate-950 rounded-lg text-[10px] font-black cursor-pointer font-orbitron transition-all"
-                        >
-                          Rejoindre
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -962,6 +1010,57 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                   </button>
                 </div>
 
+                {/* Classic vs Raid Selector for Creation */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+                      Mode du salon
+                    </span>
+                    {!isLocalShipRaidReady && (
+                      <span className="text-[9px] text-red-400 font-orbitron font-bold">
+                        Raid : vaisseau Lv2+ requis
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound('collect');
+                        setCreateGameMode('infinite');
+                      }}
+                      className={`py-2 px-3 rounded-xl border font-orbitron font-black text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                        createGameMode === 'infinite'
+                          ? 'bg-cyan-950/50 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.18)]'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <InfinityIcon className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Classique</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!isLocalShipRaidReady}
+                      onClick={() => {
+                        if (!isLocalShipRaidReady) return;
+                        playSound('collect');
+                        setCreateGameMode('raid');
+                      }}
+                      className={`py-2 px-3 rounded-xl border font-orbitron font-black text-[11px] flex items-center justify-center gap-1.5 transition-all ${
+                        !isLocalShipRaidReady
+                          ? 'bg-red-950/35 border-red-500/35 text-red-300/60 cursor-not-allowed'
+                          : createGameMode === 'raid'
+                            ? 'bg-red-950/55 border-red-500 text-red-300 shadow-[0_0_12px_rgba(239,68,68,0.22)] cursor-pointer'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-red-500/40 cursor-pointer'
+                      }`}
+                    >
+                      <Skull className="w-3.5 h-3.5 text-red-400" />
+                      <span>Raid</span>
+                    </button>
+                  </div>
+                </div>
+
                 <button
                   onClick={handleCreateRoom}
                   className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-orbitron font-black text-xs py-3.5 rounded-xl shadow-lg shadow-cyan-500/20 tracking-widest uppercase cursor-pointer flex items-center justify-center gap-2 border border-cyan-300/20"
@@ -1004,31 +1103,59 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-1.5 max-h-[150px] overflow-y-auto">
-                    {openRooms.map((openRoom) => (
-                      <div
-                        key={openRoom.code}
-                        className="bg-slate-950/85 border border-amber-500/25 p-2.5 rounded-xl flex justify-between items-center gap-2"
-                      >
-                        <div className="text-left min-w-0">
-                          <span className="text-white text-xs font-orbitron font-black block truncate">
-                            🚀 {openRoom.roomName || `Salon de ${openRoom.hostName}`}
-                          </span>
-                          <span className="text-slate-400 text-[9.5px] block">
-                            👤 {openRoom.hostName} • <span className="text-cyan-400 font-orbitron">{openRoom.code}</span> • {openRoom.playerCount}/6 pilotes
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => {
-                            playSound('collect');
-                            setRoomCodeInput(openRoom.code);
-                            handleJoinRoom(openRoom.code);
-                          }}
-                          className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-orbitron font-black text-[9.5px] px-3 py-1.5 rounded-lg uppercase tracking-wider cursor-pointer shrink-0"
+                    {openRooms.map((openRoom) => {
+                      const isRoomRaid = openRoom.gameMode === 'raid';
+                      const isRaidBlocked = isRoomRaid && !isLocalShipRaidReady;
+                      return (
+                        <div
+                          key={openRoom.code}
+                          className={`bg-slate-950/85 border p-2.5 rounded-xl flex justify-between items-center gap-2 ${
+                            isRoomRaid ? 'border-red-500/30' : 'border-amber-500/25'
+                          }`}
                         >
-                          Rejoindre
-                        </button>
-                      </div>
-                    ))}
+                          <div className="text-left min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-white text-xs font-orbitron font-black truncate">
+                                🚀 {openRoom.roomName || `Salon de ${openRoom.hostName}`}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8.5px] font-orbitron font-black uppercase shrink-0 ${
+                                  isRoomRaid
+                                    ? 'bg-red-950/80 text-red-300 border border-red-500/45'
+                                    : 'bg-cyan-950/70 text-cyan-300 border border-cyan-500/35'
+                                }`}
+                              >
+                                {isRoomRaid ? <Skull className="w-2.5 h-2.5" /> : <InfinityIcon className="w-2.5 h-2.5" />}
+                                {isRoomRaid ? 'Raid' : 'Classique'}
+                              </span>
+                            </div>
+                            <span className="text-slate-400 text-[9.5px] block mt-0.5">
+                              👤 {openRoom.hostName} • <span className="text-cyan-400 font-orbitron">{openRoom.code}</span> • {openRoom.playerCount}/6 pilotes
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isRaidBlocked}
+                            onClick={
+                              isRaidBlocked
+                                ? undefined
+                                : () => {
+                                    playSound('collect');
+                                    setRoomCodeInput(openRoom.code);
+                                    handleJoinRoom(openRoom.code);
+                                  }
+                            }
+                            className={`font-orbitron font-black text-[9.5px] px-3 py-1.5 rounded-lg uppercase tracking-wider shrink-0 transition-colors ${
+                              isRaidBlocked
+                                ? 'bg-red-600/85 border border-red-400/60 text-white/90 cursor-not-allowed'
+                                : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                            }`}
+                          >
+                            Rejoindre
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1050,8 +1177,14 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                     className="flex-1 bg-slate-950 border-2 border-slate-800 focus:border-emerald-500/70 text-white rounded-xl px-3 py-2 text-sm focus:outline-none transition-all font-orbitron font-bold tracking-widest uppercase text-center placeholder:normal-case placeholder:font-normal placeholder:tracking-normal"
                   />
                   <button
-                    onClick={() => handleJoinRoom()}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-5 rounded-xl font-orbitron font-black text-xs uppercase tracking-wider cursor-pointer flex items-center gap-1 shadow-lg shadow-emerald-500/10"
+                    type="button"
+                    disabled={isCodeJoinRaidBlocked}
+                    onClick={isCodeJoinRaidBlocked ? undefined : () => handleJoinRoom()}
+                    className={`px-5 rounded-xl font-orbitron font-black text-xs uppercase tracking-wider flex items-center gap-1 shadow-lg ${
+                      isCodeJoinRaidBlocked
+                        ? 'bg-red-600/85 border border-red-400/60 text-white/90 cursor-not-allowed shadow-none'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow-emerald-500/10'
+                    }`}
                   >
                     <LogIn className="w-4 h-4" />
                     Rejoindre
@@ -1084,31 +1217,59 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                       <Radio className="w-3 h-3 text-cyan-400 animate-pulse" />
                       SALONS DÉTECTÉS SUR LE RÉSEAU :
                     </span>
-                    {discoveredLanRooms.map((lanRoom) => (
-                      <div
-                        key={lanRoom.code}
-                        className="bg-slate-950/80 border border-cyan-500/20 p-2 rounded-xl flex justify-between items-center gap-2 animate-fade-in"
-                      >
-                        <div className="text-left min-w-0">
-                          <span className="text-white text-xs font-orbitron font-bold block truncate">
-                            🚀 {lanRoom.roomName || `Salon de ${lanRoom.hostName}`}
-                          </span>
-                          <span className="text-slate-400 text-[9px] block">
-                            👤 {lanRoom.hostName} • {lanRoom.code} • {lanRoom.playerCount}/6 pilotes
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => {
-                            playSound('collect');
-                            setRoomCodeInput(lanRoom.code);
-                            handleJoinRoom(lanRoom.code);
-                          }}
-                          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-orbitron font-black text-[9px] px-2.5 py-1 rounded-lg uppercase transition-all tracking-wider cursor-pointer shrink-0"
+                    {discoveredLanRooms.map((lanRoom) => {
+                      const isLanRaid = lanRoom.gameMode === 'raid';
+                      const isLanRaidBlocked = isLanRaid && !isLocalShipRaidReady;
+                      return (
+                        <div
+                          key={lanRoom.code}
+                          className={`bg-slate-950/80 border p-2 rounded-xl flex justify-between items-center gap-2 animate-fade-in ${
+                            isLanRaid ? 'border-red-500/30' : 'border-cyan-500/20'
+                          }`}
                         >
-                          Rejoindre
-                        </button>
-                      </div>
-                    ))}
+                          <div className="text-left min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-white text-xs font-orbitron font-bold truncate">
+                                🚀 {lanRoom.roomName || `Salon de ${lanRoom.hostName}`}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8.5px] font-orbitron font-black uppercase shrink-0 ${
+                                  isLanRaid
+                                    ? 'bg-red-950/80 text-red-300 border border-red-500/45'
+                                    : 'bg-cyan-950/70 text-cyan-300 border border-cyan-500/35'
+                                }`}
+                              >
+                                {isLanRaid ? <Skull className="w-2.5 h-2.5" /> : <InfinityIcon className="w-2.5 h-2.5" />}
+                                {isLanRaid ? 'Raid' : 'Classique'}
+                              </span>
+                            </div>
+                            <span className="text-slate-400 text-[9px] block mt-0.5">
+                              👤 {lanRoom.hostName} • {lanRoom.code} • {lanRoom.playerCount}/6 pilotes
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isLanRaidBlocked}
+                            onClick={
+                              isLanRaidBlocked
+                                ? undefined
+                                : () => {
+                                    playSound('collect');
+                                    setRoomCodeInput(lanRoom.code);
+                                    handleJoinRoom(lanRoom.code);
+                                  }
+                            }
+                            className={`font-orbitron font-black text-[9px] px-2.5 py-1 rounded-lg uppercase transition-all tracking-wider shrink-0 ${
+                              isLanRaidBlocked
+                                ? 'bg-red-600/85 border border-red-400/60 text-white/90 cursor-not-allowed'
+                                : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 cursor-pointer'
+                            }`}
+                          >
+                            Rejoindre
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="bg-slate-950/50 border border-slate-850 p-2 rounded-xl text-center text-[9.5px] text-slate-500 font-semibold flex items-center justify-center gap-1.5">
@@ -1146,8 +1307,19 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
             >
               {/* Room Header Panel */}
               <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl text-center space-y-2 relative overflow-hidden">
-                <div className="absolute top-2 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-[8px] font-orbitron font-black uppercase">
-                  {gameMode === 'coop' ? '🤝 COOPÉRATIF' : '⚔️ AFFRONTEMENT (PVP)'}
+                <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-orbitron font-black uppercase ${
+                      coopGameMode === 'raid'
+                        ? 'bg-red-950/80 text-red-300 border border-red-500/45'
+                        : 'bg-cyan-950/70 text-cyan-300 border border-cyan-500/35'
+                    }`}
+                  >
+                    {coopGameMode === 'raid' ? 'Raid' : 'Classique'}
+                  </span>
+                  <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-[8px] font-orbitron font-black uppercase">
+                    {gameMode === 'coop' ? '🤝 COOPÉRATIF' : '⚔️ AFFRONTEMENT (PVP)'}
+                  </div>
                 </div>
 
                 {roomName && (
@@ -1207,51 +1379,59 @@ export const MultiplayerMenu: React.FC<MultiplayerMenuProps> = ({
                 </div>
               </div>
 
-              {/* Niveau / Mode Coop Selector (Raid only appears when all pilots' ships are Lv2+) */}
-              {allShipsRaidReady && (
-                <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-cyan-400 font-black uppercase tracking-widest">
-                      Niveau du vol Coop
-                    </span>
+              {/* Niveau / Mode Coop Selector (Always visible in lobby; Host can switch freely before launch, Raid requires all ships Lv2+) */}
+              <div className="bg-slate-900 border border-slate-850 p-4 rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-cyan-400 font-black uppercase tracking-widest">
+                    Mode du salon Coop
+                  </span>
+                  {allShipsRaidReady ? (
                     <span className="text-[9px] text-emerald-400 font-orbitron font-bold">
-                      Tous Lv2+ • Raid débloqué
+                      {isMeHost ? 'Modifiable jusqu’au lancement' : 'Tous Lv2+ • Raid prêt'}
                     </span>
-                  </div>
+                  ) : (
+                    <span className="text-[9px] text-red-400 font-orbitron font-bold">
+                      Raid bloqué : tous Lv2+ requis
+                    </span>
+                  )}
+                </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={!isMeHost}
-                      onClick={() => handleSelectCoopMode('infinite')}
-                      className={`py-2.5 px-3 rounded-xl border font-orbitron font-black text-[11px] flex flex-col items-center gap-1 transition-all ${
-                        coopGameMode === 'infinite'
-                          ? 'bg-cyan-950/50 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.18)]'
-                          : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                      } ${isMeHost ? 'cursor-pointer' : 'cursor-default opacity-85'}`}
-                    >
-                      <InfinityIcon className="w-4 h-4 text-cyan-400" />
-                      <span>Infini</span>
-                      <span className="text-[8px] font-rajdhani font-semibold opacity-75">Classique</span>
-                    </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!isMeHost}
+                    onClick={() => handleSelectCoopMode('infinite')}
+                    className={`py-2.5 px-3 rounded-xl border font-orbitron font-black text-[11px] flex flex-col items-center gap-1 transition-all ${
+                      coopGameMode === 'infinite'
+                        ? 'bg-cyan-950/50 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.18)]'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                    } ${isMeHost ? 'cursor-pointer' : 'cursor-default opacity-85'}`}
+                  >
+                    <InfinityIcon className="w-4 h-4 text-cyan-400" />
+                    <span>Classique</span>
+                    <span className="text-[8px] font-rajdhani font-semibold opacity-75">Infini</span>
+                  </button>
 
-                    <button
-                      type="button"
-                      disabled={!isMeHost}
-                      onClick={() => handleSelectCoopMode('raid')}
-                      className={`py-2.5 px-3 rounded-xl border font-orbitron font-black text-[11px] flex flex-col items-center gap-1 transition-all ${
-                        coopGameMode === 'raid'
+                  <button
+                    type="button"
+                    disabled={!isMeHost || !allShipsRaidReady}
+                    onClick={() => handleSelectCoopMode('raid')}
+                    className={`py-2.5 px-3 rounded-xl border font-orbitron font-black text-[11px] flex flex-col items-center gap-1 transition-all ${
+                      !allShipsRaidReady
+                        ? 'bg-red-950/35 border-red-500/35 text-red-300/60 cursor-not-allowed'
+                        : coopGameMode === 'raid'
                           ? 'bg-red-950/50 border-red-500 text-red-300 shadow-[0_0_12px_rgba(239,68,68,0.22)]'
                           : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                      } ${isMeHost ? 'cursor-pointer' : 'cursor-default opacity-85'}`}
-                    >
-                      <Skull className="w-4 h-4 text-red-400" />
-                      <span>Raid</span>
-                      <span className="text-[8px] font-rajdhani font-semibold text-amber-400">Survie extrême</span>
-                    </button>
-                  </div>
+                    } ${isMeHost && allShipsRaidReady ? 'cursor-pointer' : !allShipsRaidReady ? 'cursor-not-allowed' : 'cursor-default opacity-85'}`}
+                  >
+                    <Skull className="w-4 h-4 text-red-400" />
+                    <span>Raid</span>
+                    <span className="text-[8px] font-rajdhani font-semibold text-amber-400">
+                      {allShipsRaidReady ? 'Survie extrême' : 'Lv2+ requis'}
+                    </span>
+                  </button>
                 </div>
-              )}
+              </div>
 
               {/* Invite Online Friends Panel (Host only, and if there are online users) */}
               {isMeHost && (

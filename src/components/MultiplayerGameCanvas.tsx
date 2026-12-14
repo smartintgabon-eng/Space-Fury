@@ -32,7 +32,6 @@ import {
   BombWave,
   buildNormalShootLasers,
   buildTalentLasers,
-  drawEmpZoneEntity,
   drawEnemyEntity,
   drawEnemyLaserEntity,
   drawEnemyMineEntity,
@@ -42,7 +41,6 @@ import {
   drawPowerUpEntity,
   drawSpaceFuryShip,
   drawSpaceMineEntity,
-  EmpZone,
   Enemy,
   EnemyLaser,
   EnemyMine,
@@ -75,7 +73,6 @@ export interface MultiplayerPlayerInfo {
   hasShield?: boolean;
   hasSuperShield?: boolean;
   hasTalent?: boolean;
-  isEmpJammed?: boolean;
   dead?: boolean;
 }
 
@@ -186,7 +183,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
   const enemies = useRef<Enemy[]>([]);
   const enemyLasers = useRef<EnemyLaser[]>([]);
   const enemyMines = useRef<EnemyMine[]>([]);
-  const empZones = useRef<EmpZone[]>([]);
 
   // Power-ups & cooldown timers
   const powerupShield = useRef(0);
@@ -201,8 +197,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
   const activeTalentTimer = useRef(0);
   const lastTalentShootTime = useRef(0);
   const talentCharge = useRef(0);
-  const empDamageAccumRef = useRef(0);
-  const isEmpJammedRef = useRef(false);
 
   // Host spawning & wave state refs
   const lastSpawnTime = useRef(0);
@@ -210,7 +204,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
   const lastEnemyFleetTime = useRef(0);
   const lastRaidSpecialTime = useRef(0);
   const lastRaidMeteorShowerTime = useRef(0);
-  const lastRaidEmpSpawnTime = useRef(0);
   const lastRaidKamikazeFlankTime = useRef(0);
   const lastClassicKamikazeTime = useRef(0);
   const lastClassicBossMineTime = useRef(0);
@@ -475,7 +468,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
   };
 
   const applyRaidSpecialImpact = (
-    kind: 'warhead' | 'destructor_laser' | 'torpedo' | 'enemy_mine',
+    kind: 'warhead' | 'destructor_laser' | 'enemy_mine',
     hitX: number,
     hitY: number
   ) => {
@@ -488,7 +481,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
       warhead: { direct: 70, pierce: 38, label: 'OGIVE', color: '#ef4444' },
       destructor_laser: { direct: 65, pierce: 36, label: 'LASER DESTRUCTEUR', color: '#d946ef' },
       enemy_mine: { direct: 72, pierce: 40, label: 'MINE SPATIALE', color: '#facc15' },
-      torpedo: { direct: 78, pierce: 45, label: 'TORPILLE', color: '#fb923c' },
     }[kind];
 
     if (isTalentShield || isSuperInvuln) {
@@ -501,17 +493,11 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
     let feedbackText = '';
     if (hasShield) {
       appliedDmg = damageTable.pierce;
-      feedbackText =
-        kind === 'torpedo'
-          ? `-${appliedDmg}% TORPILLE PERFORANTE !`
-          : `-${appliedDmg}% ${damageTable.label} !`;
+      feedbackText = `-${appliedDmg}% ${damageTable.label} !`;
       powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
     } else {
       appliedDmg = damageTable.direct;
-      feedbackText =
-        kind === 'torpedo'
-          ? `-${appliedDmg}% IMPACT TORPILLE !`
-          : `-${appliedDmg}% ${damageTable.label} !`;
+      feedbackText = `-${appliedDmg}% ${damageTable.label} !`;
     }
     playSound('shield_break');
     integrity.current = Math.max(0, integrity.current - appliedDmg);
@@ -814,7 +800,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
     const dxToPlayer = targetX - originX;
     const roll = Math.random();
 
-    if (roll < 0.27) {
+    if (roll < 0.34) {
       enemyLasers.current.push({
         id: `wh_${Math.random().toString(36).slice(2)}`,
         x: originX,
@@ -825,7 +811,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
         radius: 7,
         kind: 'warhead',
       });
-    } else if (roll < 0.54) {
+    } else if (roll < 0.67) {
       enemyLasers.current.push({
         id: `dl_${Math.random().toString(36).slice(2)}`,
         x: originX,
@@ -835,17 +821,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
         color: '#d946ef',
         radius: 5.5,
         kind: 'destructor_laser',
-      });
-    } else if (roll < 0.80) {
-      enemyLasers.current.push({
-        id: `tp_${Math.random().toString(36).slice(2)}`,
-        x: originX,
-        y: originY + 14,
-        vx: Math.max(-1.25, Math.min(1.25, dxToPlayer * 0.0055)),
-        vy: isBossUnit ? 4.3 : 3.8,
-        color: '#fb923c',
-        radius: 8,
-        kind: 'torpedo',
       });
     } else if (enemyMines.current.length < 18) {
       spawnEnemyMineCloud(originX, originY + 16, isBossUnit ? 1.1 : 0.9);
@@ -1222,7 +1197,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
         hasShield: false,
         hasSuperShield: false,
         hasTalent: false,
-        isEmpJammed: false,
         dead: false,
       });
       if (p.username === myUsername) {
@@ -1336,7 +1310,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
             hasShield: !!payload.hasShield,
             hasSuperShield: !!payload.hasSuperShield,
             hasTalent: !!payload.hasTalent,
-            isEmpJammed: !!payload.isEmpJammed,
             dead: !!payload.dead,
           });
         } else if (payload.type === 'player_crash') {
@@ -1394,7 +1367,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
           if (Array.isArray(payload.enemies)) enemies.current = payload.enemies;
           if (Array.isArray(payload.enemyLasers)) enemyLasers.current = payload.enemyLasers;
           if (Array.isArray(payload.enemyMines)) enemyMines.current = payload.enemyMines;
-          if (Array.isArray(payload.empZones)) empZones.current = payload.empZones;
           if (typeof payload.raidWave === 'number') {
             raidWaveRef.current = payload.raidWave;
           }
@@ -1628,8 +1600,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
           // Continuous Special Talent Fire
           if (activeTalentTimer.current > 0) {
             activeTalentTimer.current = Math.max(0, activeTalentTimer.current - deltaTime);
-            const baseFDelay = activeShipRef.current?.id === 'orion-jet' ? 95 : 140;
-            const fDelay = isEmpJammedRef.current ? Math.round(baseFDelay * 1.65) : baseFDelay;
+            const fDelay = activeShipRef.current?.id === 'orion-jet' ? 95 : 140;
             if (timestamp - lastTalentShootTime.current > fDelay) {
               lastTalentShootTime.current = timestamp;
               const batch = buildTalentLasers(
@@ -1661,7 +1632,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
 
           // Auto-fire Tir Laser powerup
           if (powerupShoot.current > 0) {
-            const sInterval = getShootIntervalMs(upgradesRef.current, isEmpJammedRef.current);
+            const sInterval = getShootIntervalMs(upgradesRef.current);
             if (timestamp - lastShootTime.current > sInterval) {
               lastShootTime.current = timestamp;
               playSound('collect');
@@ -1700,28 +1671,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
             : Math.max(380, 1300 - gameSec * 16);
           if (gameModeRef.current === 'raid') {
             obstacleSpawnInterval = Math.max(240, obstacleSpawnInterval * 0.65);
-          }
-
-          // Raid EMP zones (Wave 2+)
-          if (
-            gameModeRef.current === 'raid' &&
-            raidWaveRef.current >= 2 &&
-            empZones.current.length < 2 &&
-            timestamp - lastRaidEmpSpawnTime.current > 13000
-          ) {
-            lastRaidEmpSpawnTime.current = timestamp;
-            const zoneRadius = 82 + Math.random() * 24;
-            const zoneX = Math.max(zoneRadius + 10, Math.min(canvas.width - zoneRadius - 10, Math.random() * canvas.width));
-            empZones.current.push({
-              id: `emp_${timestamp}_${Math.random().toString(36).slice(2, 6)}`,
-              x: zoneX,
-              y: -zoneRadius - 15,
-              vy: 0.95,
-              radius: zoneRadius,
-              life: 14500,
-              maxLife: 14500,
-              pulsePhase: Math.random() * Math.PI * 2,
-            });
           }
 
           // Raid Meteor Shower (Wave 2+)
@@ -2138,49 +2087,9 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
           }
         }
 
-        // 4. EMP Jamming Zones (Physics + Local Drain)
-        isEmpJammedRef.current = false;
-        if (gameModeRef.current === 'raid') {
-          empZones.current = empZones.current.filter((zone) => {
-            zone.life -= deltaTime;
-            zone.y += zone.vy * slowCoeff * (deltaTime / 12);
-            if (zone.life <= 0 || zone.y - zone.radius > canvas.height + 20) return false;
-            if (isAliveRef.current && Math.hypot(shipPos.current.x - zone.x, shipPos.current.y - zone.y) <= zone.radius + 10) {
-              isEmpJammedRef.current = true;
-            }
-            drawEmpZoneEntity(ctx, zone, timestamp);
-            return true;
-          });
-
-          const isTalentShieldEmp = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-          if (isEmpJammedRef.current && isAliveRef.current && !isTalentShieldEmp) {
-            integrity.current = Math.max(0, integrity.current - 5 * (deltaTime / 1000));
-            empDamageAccumRef.current += deltaTime;
-            if (empDamageAccumRef.current >= 1000) {
-              empDamageAccumRef.current -= 1000;
-              particles.current.push({
-                x: shipPos.current.x,
-                y: shipPos.current.y - 24,
-                vx: 0,
-                vy: -1.1,
-                radius: 0,
-                color: '#22d3ee',
-                alpha: 1.25,
-                decay: 0.03,
-                text: '-5% EMP ⚡',
-              });
-            }
-            syncHudStats(false);
-            if (integrity.current <= 0) handleLocalCrash();
-          } else {
-            empDamageAccumRef.current = 0;
-          }
-        }
-
-        // 5. Steer local ship smoothly & passive score
+        // 4. Steer local ship smoothly & passive score
         if (isAliveRef.current) {
-          const empMoveMult = isEmpJammedRef.current ? 0.42 : 1.0;
-          const lerpCoeff = 1 - Math.pow(1 - 0.14 * empMoveMult, frameScale);
+          const lerpCoeff = 1 - Math.pow(1 - 0.14, frameScale);
           shipPos.current.x += (targetPos.current.x - shipPos.current.x) * lerpCoeff;
           shipPos.current.y += (targetPos.current.y - shipPos.current.y) * lerpCoeff;
 
@@ -2690,7 +2599,7 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
 
           if (isAliveRef.current && Math.hypot(bul.x - shipPos.current.x, bul.y - shipPos.current.y) < bul.radius + 15) {
             const kind = bul.kind || 'standard';
-            if (kind === 'warhead' || kind === 'destructor_laser' || kind === 'torpedo') {
+            if (kind === 'warhead' || kind === 'destructor_laser') {
               applyRaidSpecialImpact(kind, bul.x, bul.y);
               syncHudStats(true);
               return false;
@@ -3014,7 +2923,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
             hasSuperShield: Boolean(p.hasSuperShield),
             hasTalentActive: Boolean(p.hasTalent),
             shipUpgradeLevel: p.shipLevel ?? 0,
-            isEmpJammed: Boolean(p.isEmpJammed),
             timestamp,
             opacity: 0.85,
             label: `${uname} (${Math.round(p.integrity ?? 100)}%)`,
@@ -3035,7 +2943,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
             hasSuperShield: superPowerupsRef.current.includes('shield'),
             hasTalentActive: activeTalentTimer.current > 0,
             shipUpgradeLevel: shipUpgradeLevelRef.current || 0,
-            isEmpJammed: isEmpJammedRef.current,
             timestamp,
             label: myUsername,
             labelColor: '#67e8f9',
@@ -3058,7 +2965,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
                 hasShield: powerupShield.current > 0,
                 hasSuperShield: superPowerupsRef.current.includes('shield'),
                 hasTalent: activeTalentTimer.current > 0,
-                isEmpJammed: isEmpJammedRef.current,
                 dead: false,
               },
             });
@@ -3078,7 +2984,6 @@ export const MultiplayerGameCanvas: React.FC<MultiplayerGameCanvasProps> = ({
               enemies: enemies.current,
               enemyLasers: enemyLasers.current,
               enemyMines: enemyMines.current,
-              empZones: empZones.current,
               raidWave: raidWaveRef.current,
               bossActive: bossActive.current,
               warningText: enemyWarningText.current,

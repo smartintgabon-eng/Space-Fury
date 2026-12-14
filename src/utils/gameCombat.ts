@@ -72,7 +72,7 @@ export interface Enemy {
   kamikazeTargetY?: number;
 }
 
-export type EnemyWeaponKind = 'standard' | 'warhead' | 'destructor_laser' | 'torpedo' | 'shrapnel';
+export type EnemyWeaponKind = 'standard' | 'warhead' | 'destructor_laser' | 'shrapnel';
 
 export interface EnemyLaser {
   id: string;
@@ -94,17 +94,6 @@ export interface EnemyMine {
   radius: number;
   life: number;
   spin: number;
-}
-
-export interface EmpZone {
-  id: string;
-  x: number;
-  y: number;
-  vy: number;
-  radius: number;
-  life: number;
-  maxLife: number;
-  pulsePhase: number;
 }
 
 export const SHIP_VISUAL_CONFIG: Record<string, { name: string; color: string; glow: string }> = {
@@ -145,12 +134,10 @@ export function getRepairHealPct(upgrades: UpgradesState | undefined): number {
 }
 
 export function getShootIntervalMs(
-  upgrades: UpgradesState | undefined,
-  isEmpJammed: boolean
+  upgrades: UpgradesState | undefined
 ): number {
   const lvl = upgrades?.shoot?.power || 1;
-  const classicInterval = Math.max(160, 380 - (lvl - 1) * 55);
-  return isEmpJammed ? Math.round(classicInterval * 1.65) : classicInterval;
+  return Math.max(160, 380 - (lvl - 1) * 55);
 }
 
 export function getShootDamageVal(upgrades: UpgradesState | undefined): number {
@@ -342,7 +329,6 @@ export interface DrawShipOpts {
   hasSuperShield: boolean;
   hasTalentActive: boolean;
   shipUpgradeLevel: number;
-  isEmpJammed: boolean;
   timestamp: number;
   opacity?: number;
   label?: string;
@@ -359,7 +345,6 @@ export function drawSpaceFuryShip(ctx: CanvasRenderingContext2D, opts: DrawShipO
     hasSuperShield,
     hasTalentActive,
     shipUpgradeLevel,
-    isEmpJammed,
     timestamp,
     opacity = 1,
     label,
@@ -470,23 +455,6 @@ export function drawSpaceFuryShip(ctx: CanvasRenderingContext2D, opts: DrawShipO
       ctx.lineTo(Math.cos(rot + 0.2) * r2, Math.sin(rot + 0.2) * r2);
     }
     ctx.stroke();
-    ctx.restore();
-  }
-
-  if (isEmpJammed) {
-    ctx.save();
-    ctx.globalAlpha = opacity;
-    ctx.translate(x, y);
-    ctx.strokeStyle = Math.sin(timestamp * 0.03) > 0 ? '#22d3ee' : '#818cf8';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 24, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.font = 'bold 9px "Orbitron", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#67e8f9';
-    ctx.fillText('⚡ BROUILLAGE EMP', 0, 34);
     ctx.restore();
   }
 
@@ -845,31 +813,6 @@ export function drawEnemyLaserEntity(ctx: CanvasRenderingContext2D, bul: EnemyLa
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(bul.x - 1.8, bul.y - 12, 3.6, 24);
     ctx.restore();
-  } else if (kind === 'torpedo') {
-    ctx.save();
-    ctx.translate(bul.x, bul.y);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 0, bul.radius + 3 + Math.sin(timestamp * 0.03) * 1.5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = '#fb923c';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(0, 12);
-    ctx.lineTo(7, 2);
-    ctx.lineTo(5, -9);
-    ctx.lineTo(-5, -9);
-    ctx.lineTo(-7, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(0, 1, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
   } else if (kind === 'shrapnel') {
     ctx.save();
     ctx.translate(bul.x, bul.y);
@@ -948,48 +891,6 @@ export function drawSpaceMineEntity(ctx: CanvasRenderingContext2D, mine: SpaceMi
   ctx.beginPath();
   ctx.arc(0, 0, 3, 0, Math.PI * 2);
   ctx.fill();
-  ctx.restore();
-}
-
-export function drawEmpZoneEntity(ctx: CanvasRenderingContext2D, zone: EmpZone, timestamp: number): void {
-  const fade = Math.min(1, zone.life / 1800);
-  ctx.save();
-  ctx.globalAlpha = fade;
-  ctx.translate(zone.x, zone.y);
-
-  const grad = ctx.createRadialGradient(0, 0, zone.radius * 0.15, 0, 0, zone.radius);
-  grad.addColorStop(0, 'rgba(6, 182, 212, 0.16)');
-  grad.addColorStop(0.75, 'rgba(59, 130, 246, 0.12)');
-  grad.addColorStop(1, 'rgba(34, 211, 238, 0.02)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, zone.radius, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.rotate(timestamp * 0.0018 + zone.pulsePhase);
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
-  ctx.lineWidth = 2.0;
-  ctx.setLineDash([12, 8]);
-  ctx.beginPath();
-  ctx.arc(0, 0, zone.radius, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.rotate(-timestamp * 0.0036);
-  ctx.strokeStyle = 'rgba(129, 140, 248, 0.55)';
-  ctx.lineWidth = 1.4;
-  ctx.setLineDash([6, 10]);
-  ctx.beginPath();
-  ctx.arc(0, 0, zone.radius * 0.62, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.restore();
-
-  ctx.save();
-  ctx.globalAlpha = fade * 0.9;
-  ctx.font = 'bold 10px "Orbitron", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#67e8f9';
-  ctx.fillText('⚡ ZONE EMP (-5%/s)', zone.x, zone.y - zone.radius + 16);
   ctx.restore();
 }
 

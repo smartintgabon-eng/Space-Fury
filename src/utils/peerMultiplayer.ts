@@ -443,13 +443,19 @@ export function createPeerJsMultiplayerSocket(username: string): WebSocket {
     }
   };
 
-  const startHostRoom = (shipId: string, shipLevel = 0, requestedRoomName?: string, attempt = 0) => {
+  const startHostRoom = (
+    shipId: string,
+    shipLevel = 0,
+    requestedRoomName?: string,
+    requestedGameMode?: 'infinite' | 'raid',
+    attempt = 0
+  ) => {
     cleanupHostRoom();
     cleanupGuestConn();
     myShipId = shipId || 'neon-cyan';
     myShipLevel = Math.max(0, Number(shipLevel) || 0);
     hostRoomName = sanitizeRoomName(requestedRoomName, username);
-    roomGameMode = 'infinite';
+    roomGameMode = requestedGameMode === 'raid' && myShipLevel >= 2 ? 'raid' : 'infinite';
     roomStatus = 'lobby';
 
     const code = generateRoomCode();
@@ -522,6 +528,10 @@ export function createPeerJsMultiplayerSocket(username: string): WebSocket {
           }
 
           const guestLevel = Math.max(0, Number(msg.shipLevel) || 0);
+          if (roomGameMode === 'raid' && guestLevel < 2) {
+            conn.send({ type: 'error', message: 'Ce salon est en mode Raid : un vaisseau Lv2+ est requis.' });
+            return;
+          }
           const guestPlayer: PeerPlayerInfo = {
             username: guestName,
             shipId: String(msg.shipId || 'neon-cyan'),
@@ -534,9 +544,6 @@ export function createPeerJsMultiplayerSocket(username: string): WebSocket {
             activePowerups: [],
           };
           guestConnections.set(conn, guestPlayer);
-          if (guestLevel < 2) {
-            roomGameMode = 'infinite';
-          }
 
           const playersList = getRoomPlayersList(myShipId);
           conn.send({
@@ -616,7 +623,7 @@ export function createPeerJsMultiplayerSocket(username: string): WebSocket {
     createdRoomPeer.on('error', (err: any) => {
       if (closed || roomPeer !== createdRoomPeer) return;
       if (err?.type === 'unavailable-id' && attempt < 3) {
-        startHostRoom(shipId, myShipLevel, hostRoomName, attempt + 1);
+        startHostRoom(shipId, myShipLevel, hostRoomName, roomGameMode, attempt + 1);
         return;
       }
       emit({ type: 'error', message: 'Erreur lors de la création du salon P2P.' });
@@ -743,16 +750,26 @@ export function createPeerJsMultiplayerSocket(username: string): WebSocket {
             emit({ type: 'error', message: 'Le mode Affrontement (PvP) est bientôt disponible (Coming Soon).' });
             return;
           }
-          startHostRoom(String(msg.shipId || 'neon-cyan'), Number(msg.shipLevel) || 0, msg.roomName);
+          startHostRoom(
+            String(msg.shipId || 'neon-cyan'),
+            Number(msg.shipLevel) || 0,
+            msg.roomName,
+            msg.gameMode === 'raid' ? 'raid' : 'infinite'
+          );
           break;
         case 'join_room':
           joinGuestRoom(String(msg.code || ''), String(msg.shipId || 'neon-cyan'), Number(msg.shipLevel) || 0);
           break;
         case 'set_room_game_mode':
-          if (roomPeer && hostRoomCode) {
+          if (roomPeer && hostRoomCode && roomStatus === 'lobby') {
             const list = getRoomPlayersList(myShipId);
             const allLv2 = list.every((p) => (p.shipLevel ?? 0) >= 2);
-            roomGameMode = msg.gameMode === 'raid' && allLv2 ? 'raid' : 'infinite';
+            const requested = msg.gameMode === 'raid' ? 'raid' : 'infinite';
+            if (requested === 'raid' && !allLv2) {
+              emit({ type: 'error', message: 'Tous les pilotes du salon doivent avoir un vaisseau Lv2+ pour passer en Raid.' });
+              break;
+            }
+            roomGameMode = requested;
             const modeNotice = { type: 'room_mode_changed', gameMode: roomGameMode };
             broadcastToGuests(modeNotice);
             emit(modeNotice);

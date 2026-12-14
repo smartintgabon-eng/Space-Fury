@@ -1155,6 +1155,7 @@ export default function App() {
             onClose={() => setIsMultiplayerOpen(false)}
             onStartMultiplayerGame={(mode, roomCode, isHost, players, ws, gameMode) => {
               hasSavedRunRef.current = false;
+              setSelectedGameMode(gameMode);
               setCurrentScore(0);
               setCurrentGems(0);
               setCurrentIntegrity(100);

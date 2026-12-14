@@ -72,7 +72,7 @@ interface Enemy {
   kamikazeTargetY?: number;
 }
 
-type EnemyWeaponKind = 'standard' | 'warhead' | 'destructor_laser' | 'torpedo' | 'shrapnel';
+type EnemyWeaponKind = 'standard' | 'warhead' | 'destructor_laser' | 'shrapnel';
 
 interface EnemyLaser {
   id: string;
@@ -94,17 +94,6 @@ interface EnemyMine {
   radius: number;
   life: number;
   spin: number;
-}
-
-interface EmpZone {
-  id: string;
-  x: number;
-  y: number;
-  vy: number;
-  radius: number;
-  life: number;
-  maxLife: number;
-  pulsePhase: number;
 }
 
 interface GameCanvasProps {
@@ -169,15 +158,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const enemies = useRef<Enemy[]>([]);
   const enemyLasers = useRef<EnemyLaser[]>([]);
   const enemyMines = useRef<EnemyMine[]>([]);
-  const empZones = useRef<EmpZone[]>([]);
   const lastRaidSpecialTime = useRef(0);
   const lastRaidMeteorShowerTime = useRef(0);
-  const lastRaidEmpSpawnTime = useRef(0);
   const lastRaidKamikazeFlankTime = useRef(0);
   const lastClassicKamikazeTime = useRef(0);
   const lastClassicBossMineTime = useRef(0);
-  const empDamageAccumRef = useRef(0);
-  const isEmpJammedRef = useRef(false);
   const classicCyclePhaseRef = useRef<'escalation' | 'climax_hold' | 'quiet_pause'>('escalation');
   const classicQuietTimerRef = useRef(0);
   const classicMediumBossCountRef = useRef(0);
@@ -273,15 +258,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       enemies.current = [];
       enemyLasers.current = [];
       enemyMines.current = [];
-      empZones.current = [];
       lastRaidSpecialTime.current = 0;
       lastRaidMeteorShowerTime.current = 0;
-      lastRaidEmpSpawnTime.current = 0;
       lastRaidKamikazeFlankTime.current = 0;
       lastClassicKamikazeTime.current = 0;
       lastClassicBossMineTime.current = 0;
-      empDamageAccumRef.current = 0;
-      isEmpJammedRef.current = false;
       classicCyclePhaseRef.current = 'escalation';
       classicQuietTimerRef.current = 0;
       classicMediumBossCountRef.current = 0;
@@ -417,8 +398,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
   const getShootInterval = () => {
     const lvl = upgradesRef.current.shoot?.power || 1;
-    const classicInterval = Math.max(160, 380 - (lvl - 1) * 55);
-    return isEmpJammedRef.current ? Math.round(classicInterval * 1.65) : classicInterval;
+    return Math.max(160, 380 - (lvl - 1) * 55);
   };
 
   const getShootDamage = () => {
@@ -971,7 +951,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const dxToPlayer = shipPos.current.x - originX;
     const roll = Math.random();
 
-    if (roll < 0.27) {
+    if (roll < 0.34) {
       // Ogive (Warhead)
       enemyLasers.current.push({
         id: `wh_${Math.random().toString(36).slice(2)}`,
@@ -983,7 +963,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         radius: 7,
         kind: 'warhead',
       });
-    } else if (roll < 0.54) {
+    } else if (roll < 0.67) {
       // Laser destructeur
       enemyLasers.current.push({
         id: `dl_${Math.random().toString(36).slice(2)}`,
@@ -994,18 +974,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         color: '#d946ef',
         radius: 5.5,
         kind: 'destructor_laser',
-      });
-    } else if (roll < 0.80) {
-      // Torpille à impact énorme (perce même Super Bouclier + Talent Bouclier)
-      enemyLasers.current.push({
-        id: `tp_${Math.random().toString(36).slice(2)}`,
-        x: originX,
-        y: originY + 14,
-        vx: Math.max(-1.25, Math.min(1.25, dxToPlayer * 0.0055)),
-        vy: isBossUnit ? 4.3 : 3.8,
-        color: '#fb923c',
-        radius: 8,
-        kind: 'torpedo',
       });
     } else if (enemyMines.current.length < 18) {
       // Nuage de 5-10 mines spatiales ennemies
@@ -1027,7 +995,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
   // Apply extreme Raid special ordnance damage (60-80% direct, 35-50% shield pierce)
   const applyRaidSpecialImpact = (
-    kind: 'warhead' | 'destructor_laser' | 'torpedo' | 'enemy_mine',
+    kind: 'warhead' | 'destructor_laser' | 'enemy_mine',
     hitX: number,
     hitY: number
   ) => {
@@ -1040,7 +1008,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       warhead: { direct: 70, pierce: 38, label: 'OGIVE', color: '#ef4444' },
       destructor_laser: { direct: 65, pierce: 36, label: 'LASER DESTRUCTEUR', color: '#d946ef' },
       enemy_mine: { direct: 72, pierce: 40, label: 'MINE SPATIALE', color: '#facc15' },
-      torpedo: { direct: 78, pierce: 45, label: 'TORPILLE', color: '#fb923c' },
     }[kind];
 
     let appliedDmg = 0;
@@ -1062,17 +1029,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         });
       }
       return;
-    } else if (kind === 'torpedo') {
-      if (hasShield) {
-        appliedDmg = damageTable.pierce;
-        feedbackText = `-${appliedDmg}% TORPILLE PERFORANTE !`;
-        powerupShield.current = Math.max(0, powerupShield.current - getShieldResistanceDurationDecrease());
-        playSound('shield_break');
-      } else {
-        appliedDmg = damageTable.direct;
-        feedbackText = `-${appliedDmg}% IMPACT TORPILLE !`;
-        playSound('shield_break');
-      }
     } else if (hasShield) {
       appliedDmg = damageTable.pierce;
       feedbackText = `-${appliedDmg}% ${damageTable.label} !`;
@@ -2215,8 +2171,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Decay continuous special talent weapon and fire pattern
         if (activeTalentTimer.current > 0) {
           activeTalentTimer.current = Math.max(0, activeTalentTimer.current - deltaTime);
-          const baseFDelay = activeShipRef.current.id === 'orion-jet' ? 95 : 140;
-          const fDelay = isEmpJammedRef.current ? Math.round(baseFDelay * 1.65) : baseFDelay;
+          const fDelay = activeShipRef.current.id === 'orion-jet' ? 95 : 140;
           if (timestamp - lastTalentShootTime.current > fDelay) {
             lastTalentShootTime.current = timestamp;
             triggerContinuousTalentLasers();
@@ -2252,120 +2207,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           talentCharge.current = 0;
         }
 
-        // Update & render EMP jamming zones in Raid mode (Wave 2+) BEFORE ship movement & firing
-        isEmpJammedRef.current = false;
-        if (gameModeRef.current === 'raid') {
-          if (
-            raidWaveRef.current >= 2 &&
-            empZones.current.length < 2 &&
-            timestamp - lastRaidEmpSpawnTime.current > 13000
-          ) {
-            lastRaidEmpSpawnTime.current = timestamp;
-            const zoneRadius = 82 + Math.random() * 24;
-            const spawnNearShip = Math.random() < 0.65;
-            const zoneX = spawnNearShip
-              ? Math.max(zoneRadius + 10, Math.min(canvas.width - zoneRadius - 10, shipPos.current.x + (Math.random() * 110 - 55)))
-              : Math.max(zoneRadius + 10, Math.min(canvas.width - zoneRadius - 10, Math.random() * canvas.width));
-            empZones.current.push({
-              id: `emp_${timestamp}_${Math.random().toString(36).slice(2)}`,
-              x: zoneX,
-              y: -zoneRadius - 15,
-              vy: 0.95,
-              radius: zoneRadius,
-              life: 14500,
-              maxLife: 14500,
-              pulsePhase: Math.random() * Math.PI * 2,
-            });
-          }
-
-          const slowCoeffEmp = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
-          empZones.current = empZones.current.filter((zone) => {
-            zone.life -= deltaTime;
-            zone.y += zone.vy * slowCoeffEmp * (deltaTime / 12);
-            if (zone.life <= 0 || zone.y - zone.radius > canvas.height + 20) return false;
-
-            const distToShip = Math.hypot(shipPos.current.x - zone.x, shipPos.current.y - zone.y);
-            if (distToShip <= zone.radius + 10) {
-              isEmpJammedRef.current = true;
-            }
-
-            // Render pulsing cyan-indigo EMP jamming field
-            const fade = Math.min(1, zone.life / 1800);
-            ctx.save();
-            ctx.globalAlpha = fade;
-            ctx.translate(zone.x, zone.y);
-
-            const grad = ctx.createRadialGradient(0, 0, zone.radius * 0.15, 0, 0, zone.radius);
-            grad.addColorStop(0, 'rgba(6, 182, 212, 0.16)');
-            grad.addColorStop(0.75, 'rgba(59, 130, 246, 0.12)');
-            grad.addColorStop(1, 'rgba(34, 211, 238, 0.02)');
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.arc(0, 0, zone.radius, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.rotate(timestamp * 0.0018 + zone.pulsePhase);
-            ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
-            ctx.lineWidth = 2.0;
-            ctx.setLineDash([12, 8]);
-            ctx.beginPath();
-            ctx.arc(0, 0, zone.radius, 0, Math.PI * 2);
-            ctx.stroke();
-
-            ctx.rotate(-timestamp * 0.0036);
-            ctx.strokeStyle = 'rgba(129, 140, 248, 0.55)';
-            ctx.lineWidth = 1.4;
-            ctx.setLineDash([6, 10]);
-            ctx.beginPath();
-            ctx.arc(0, 0, zone.radius * 0.62, 0, Math.PI * 2);
-            ctx.stroke();
-
-            ctx.restore();
-
-            ctx.save();
-            ctx.globalAlpha = fade * 0.9;
-            ctx.font = 'bold 10px "Orbitron", sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillStyle = '#67e8f9';
-            ctx.fillText('⚡ ZONE EMP (-5%/s)', zone.x, zone.y - zone.radius + 16);
-            ctx.restore();
-
-            return true;
-          });
-
-          // Drain -5% HP per second while ship is inside an EMP zone (blocked by Talent Shield)
-          const isTalentShieldEmp = activeTalentTimer.current > 0 && (shipUpgradeLevelRef.current || 0) >= 3;
-          if (isEmpJammedRef.current && isPlayingRef.current && !isTalentShieldEmp) {
-            integrity.current = Math.max(0, integrity.current - 5 * (deltaTime / 1000));
-            empDamageAccumRef.current += deltaTime;
-            if (empDamageAccumRef.current >= 1000) {
-              empDamageAccumRef.current -= 1000;
-              particles.current.push({
-                x: shipPos.current.x,
-                y: shipPos.current.y - 24,
-                vx: 0,
-                vy: -1.1,
-                radius: 0,
-                color: '#22d3ee',
-                alpha: 1.25,
-                decay: 0.03,
-                text: '-5% EMP ⚡',
-              });
-            }
-            syncHudStats(false);
-            if (integrity.current <= 0) {
-              isPlayingRef.current = false;
-              playSound('gameover');
-              onGameOverRef.current(score.current, runGems.current);
-            }
-          } else {
-            empDamageAccumRef.current = 0;
-          }
-        }
-
-        // Steer player ship using frame-rate independent interpolation (slowed by EMP interference)
-        const empMoveMult = isEmpJammedRef.current ? 0.42 : 1.0;
-        const lerpCoeff = 1 - Math.pow(1 - 0.14 * empMoveMult, frameScale);
+        // Steer player ship using frame-rate independent interpolation
+        const lerpCoeff = 1 - Math.pow(1 - 0.14, frameScale);
         shipPos.current.x += (targetPos.current.x - shipPos.current.x) * lerpCoeff;
         shipPos.current.y += (targetPos.current.y - shipPos.current.y) * lerpCoeff;
 
@@ -4161,7 +4004,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       });
       bossActive.current = enemies.current.some(e => e.isBoss);
 
-      // E. MOVEMENT OF ENEMY LASERS & RAID SPECIAL ORDNANCE (WARHEADS, DESTRUCTOR LASERS, TORPEDOES)
+      // E. MOVEMENT OF ENEMY LASERS & RAID SPECIAL ORDNANCE (WARHEADS, DESTRUCTOR LASERS)
       enemyLasers.current = enemyLasers.current.filter((bul) => {
         const slowCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
         bul.y += bul.vy * slowCoeff * (deltaTime / 12);
@@ -4195,31 +4038,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(bul.x - 1.8, bul.y - 12, 3.6, 24);
           ctx.restore();
-        } else if (kind === 'torpedo') {
-          ctx.save();
-          ctx.translate(bul.x, bul.y);
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.arc(0, 0, bul.radius + 3 + Math.sin(timestamp * 0.03) * 1.5, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = '#0f172a';
-          ctx.strokeStyle = '#fb923c';
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.moveTo(0, 12);
-          ctx.lineTo(7, 2);
-          ctx.lineTo(5, -9);
-          ctx.lineTo(-5, -9);
-          ctx.lineTo(-7, 2);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#38bdf8';
-          ctx.beginPath();
-          ctx.arc(0, 1, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
         } else if (kind === 'shrapnel') {
           ctx.save();
           ctx.translate(bul.x, bul.y);
@@ -4250,7 +4068,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const distance = Math.sqrt(dx * dx + dy * dy);
 
           if (distance < bul.radius + 15) {
-            if (kind === 'warhead' || kind === 'destructor_laser' || kind === 'torpedo') {
+            if (kind === 'warhead' || kind === 'destructor_laser') {
               applyRaidSpecialImpact(kind, bul.x, bul.y);
               syncHudStats(true);
               return false;
@@ -4918,23 +4736,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.lineTo(Math.cos(rot + 0.2) * r2, Math.sin(rot + 0.2) * r2);
           }
           ctx.stroke();
-          ctx.restore();
-        }
-
-        // Visual EMP static feedback around player ship when inside an EMP zone
-        if (isEmpJammedRef.current) {
-          ctx.save();
-          ctx.translate(shipPos.current.x, shipPos.current.y);
-          ctx.strokeStyle = Math.sin(timestamp * 0.03) > 0 ? '#22d3ee' : '#818cf8';
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.arc(0, 0, 24, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.font = 'bold 9px "Orbitron", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#67e8f9';
-          ctx.fillText('⚡ BROUILLAGE EMP', 0, 34);
           ctx.restore();
         }
       }

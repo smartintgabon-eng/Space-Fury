@@ -330,11 +330,13 @@ async function startServer() {
 
       const mode: 'coop' = 'coop';
       const roomName = sanitizeRoomName(data.roomName, session.username);
+      const hostLevel = Math.max(0, Number(data.shipLevel) || 0);
+      const initialGameMode: 'infinite' | 'raid' = data.gameMode === 'raid' && hostLevel >= 2 ? 'raid' : 'infinite';
       const newRoom: Room = {
         code,
         roomName,
         mode,
-        gameMode: 'infinite',
+        gameMode: initialGameMode,
         players: new Map(),
         status: 'lobby',
         ipAddress: session.ipAddress
@@ -343,7 +345,7 @@ async function startServer() {
       const hostPlayer: PlayerInfo = {
         username: session.username,
         shipId: data.shipId || 'neon-cyan',
-        shipLevel: Math.max(0, Number(data.shipLevel) || 0),
+        shipLevel: hostLevel,
         isHost: true,
         lives: 3,
         score: 0,
@@ -406,6 +408,10 @@ async function startServer() {
       if (targetRoom) {
         const room = targetRoom;
         const guestLevel = Math.max(0, Number(data.shipLevel) || 0);
+        if (room.gameMode === 'raid' && guestLevel < 2) {
+          session.send({ type: 'error', message: 'Ce salon local est en mode Raid : un vaisseau Lv2+ est requis.' });
+          return;
+        }
         const newPlayer: PlayerInfo = {
           username: session.username,
           shipId: data.shipId || 'neon-cyan',
@@ -420,9 +426,6 @@ async function startServer() {
         };
 
         room.players.set(session.username, newPlayer);
-        if (guestLevel < 2) {
-          room.gameMode = 'infinite';
-        }
         session.roomCode = room.code;
 
         const playersList = Array.from(room.players.values());
@@ -462,11 +465,13 @@ async function startServer() {
 
         const mode: 'coop' = 'coop';
         const roomName = sanitizeRoomName(data.roomName, session.username);
+        const hostLevel = Math.max(0, Number(data.shipLevel) || 0);
+        const initialGameMode: 'infinite' | 'raid' = data.gameMode === 'raid' && hostLevel >= 2 ? 'raid' : 'infinite';
         const newRoom: Room = {
           code,
           roomName,
           mode,
-          gameMode: 'infinite',
+          gameMode: initialGameMode,
           players: new Map(),
           status: 'lobby',
           ipAddress: session.ipAddress
@@ -475,7 +480,7 @@ async function startServer() {
         const hostPlayer: PlayerInfo = {
           username: session.username,
           shipId: data.shipId || 'neon-cyan',
-          shipLevel: Math.max(0, Number(data.shipLevel) || 0),
+          shipLevel: hostLevel,
           isHost: true,
           lives: 3,
           score: 0,
@@ -538,6 +543,10 @@ async function startServer() {
 
       const existingPlayer = room.players.get(session.username);
       const guestLevel = Math.max(0, Number(data.shipLevel ?? existingPlayer?.shipLevel) || 0);
+      if (room.gameMode === 'raid' && guestLevel < 2) {
+        session.send({ type: 'error', message: 'Ce salon est en mode Raid : un vaisseau Lv2+ est requis.' });
+        return;
+      }
       const newPlayer: PlayerInfo = {
         username: session.username,
         shipId: data.shipId || existingPlayer?.shipId || 'neon-cyan',
@@ -552,9 +561,6 @@ async function startServer() {
       };
 
       room.players.set(session.username, newPlayer);
-      if (guestLevel < 2) {
-        room.gameMode = 'infinite';
-      }
       session.roomCode = code;
 
       const playersList = Array.from(room.players.values());
@@ -588,13 +594,17 @@ async function startServer() {
     if (type === 'set_room_game_mode') {
       if (!session.roomCode || !session.username) return;
       const room = rooms.get(session.roomCode);
-      if (!room) return;
+      if (!room || room.status !== 'lobby') return;
       const hostPlayer = room.players.get(session.username);
       if (!hostPlayer || !hostPlayer.isHost) return;
 
       const requested = data.gameMode === 'raid' ? 'raid' : 'infinite';
       const allLv2 = Array.from(room.players.values()).every((p) => (p.shipLevel ?? 0) >= 2);
-      room.gameMode = requested === 'raid' && allLv2 ? 'raid' : 'infinite';
+      if (requested === 'raid' && !allLv2) {
+        session.send({ type: 'error', message: 'Tous les pilotes du salon doivent avoir un vaisseau Lv2+ pour passer en Raid.' });
+        return;
+      }
+      room.gameMode = requested;
 
       activeSessions.forEach((client) => {
         if (client.roomCode === session.roomCode && client.isOpen()) {
@@ -604,6 +614,7 @@ async function startServer() {
           });
         }
       });
+      broadcastOnlinePlayers();
       return;
     }
 
@@ -620,7 +631,8 @@ async function startServer() {
             host: session.username,
             code: session.roomCode,
             roomName: room.roomName,
-            mode: room.mode
+            mode: room.mode,
+            gameMode: room.gameMode
           });
         }
       });
