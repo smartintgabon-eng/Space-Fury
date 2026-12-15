@@ -98,6 +98,8 @@ interface EnemyMine {
 
 interface GameCanvasProps {
   isPlaying: boolean;
+  isPaused?: boolean;
+  runId?: number;
   activeShip: Ship;
   upgrades: UpgradesState;
   unlockedPowerups?: PowerUpType[];
@@ -113,6 +115,8 @@ interface GameCanvasProps {
 
 export const GameCanvas: React.FC<GameCanvasProps> = ({
   isPlaying,
+  isPaused = false,
+  runId = 0,
   activeShip,
   upgrades,
   unlockedPowerups = ['shield'],
@@ -129,6 +133,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   
   // High-frequency synchronized refs
   const isPlayingRef = useRef(isPlaying);
+  const isPausedRef = useRef(isPaused);
+  const simTimeRef = useRef(0);
   const activeShipRef = useRef(activeShip);
   const upgradesRef = useRef(upgrades);
   const unlockedPowerupsRef = useRef<PowerUpType[]>(unlockedPowerups);
@@ -228,97 +234,118 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const raidWaveSpawnedRef = useRef(false);
   const raidWaveDelayRef = useRef(1200);
 
-  // Sync state changes with current tickers
+  // Sync playing & paused flags without resetting run state on resume
   useEffect(() => {
     isPlayingRef.current = isPlaying;
-    if (isPlaying) {
-      integrity.current = 100;
-      score.current = 0;
-      runGems.current = 0;
-      powerupShield.current = 0;
-      powerupShieldTotalRef.current = 0;
-      powerupMagnet.current = 0;
-      powerupSlowMo.current = 0;
-      powerupShoot.current = 0;
-      powerupShootTotalRef.current = 0;
-      bombCooldown.current = 0;
-      mineCooldown.current = 0;
-      lastShipBombTapRef.current = 0;
-      lastStatsSyncTimeRef.current = 0;
-      lastReportedStatsRef.current = { score: -1, gems: -1, integrity: -1 };
-      lastReportedPowerupsRef.current = { shield: -1, magnet: -1, slowmo: -1, shoot: -1 };
-      spaceMines.current = [];
-      bombWaves.current = [];
-      
-      hazards.current = [];
-      gems.current = [];
-      powerups.current = [];
-      particles.current = [];
-      lasers.current = [];
-      enemies.current = [];
-      enemyLasers.current = [];
-      enemyMines.current = [];
-      lastRaidSpecialTime.current = 0;
-      lastRaidMeteorShowerTime.current = 0;
-      lastRaidKamikazeFlankTime.current = 0;
-      lastClassicKamikazeTime.current = 0;
-      lastClassicBossMineTime.current = 0;
-      classicCyclePhaseRef.current = 'escalation';
-      classicQuietTimerRef.current = 0;
-      classicMediumBossCountRef.current = 0;
-      classicCycleStageTimeRef.current = 0;
-      lastClassicMediumBossTime.current = 0;
-      
-      gameTimer.current = 0;
-      lastSpawnTime.current = 0;
-      lastGemSpawnTime.current = 0;
-      upgradesRef.current = upgrades;
-      unlockedPowerupsRef.current = unlockedPowerups;
-      superPowerupsRef.current = superPowerups;
-      shipUpgradeLevelRef.current = shipUpgradeLevel;
-      gameModeRef.current = gameMode;
-      const raidPowerupInitMult = gameMode === 'raid' ? 1.8 : 1.0;
-      const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot', 'bomb', 'mine'];
-      powerupTypes.forEach((t, idx) => {
-        const lvl = upgrades?.[t]?.spawn || 1;
-        let baseWait = 8000 + Math.random() * 24000 + idx * 1000;
-        if (lvl >= 5) {
-          baseWait = 1500 + Math.random() * 2500 + idx * 300;
-        } else if (lvl === 4) {
-          baseWait = 3000 + Math.random() * 4000 + idx * 400;
-        } else if (lvl === 3) {
-          baseWait = 4500 + Math.random() * 7500 + idx * 600;
-        } else if (lvl === 2) {
-          baseWait = 6000 + Math.random() * 14000 + idx * 800;
-        }
-        const shootRarityMult = t === 'shoot' ? 1 / 0.45 : 1.0;
-        const classicRepairMult =
-          gameMode !== 'raid' && t === 'repair' && superPowerups.includes('repair')
-            ? 1 / 0.70
-            : 1.0;
-        powerupSpawnCountdowns.current[t] = baseWait * raidPowerupInitMult * shootRarityMult * classicRepairMult;
-      });
-      lastShootTime.current = 0;
-      lastEnemyFleetTime.current = 0;
-      
-      activeTalentTimer.current = 0;
-      lastTalentShootTime.current = 0;
-      
-      talentCharge.current = 0;
-      enemyWarningTimer.current = 0;
-      enemyWarningText.current = "";
-      bossActive.current = false;
-      raidWaveRef.current = 1;
-      raidWaveSpawnedRef.current = false;
-      raidWaveDelayRef.current = 1200;
-      nextMegaraidScore.current = 13300;
-      lastMegaRaidTime.current = 0;
-      nextRandomMegaRaidTime.current = (45000 + Math.random() * 45000) / 0.75;
-      
-      onWaveChangeRef.current?.(1);
-      onUpdateStats(0, 0, 100);
-    }
   }, [isPlaying]);
+
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+    isPointerActive.current = false;
+    targetPos.current = {
+      x: shipPos.current.x,
+      y: shipPos.current.y,
+    };
+  }, [isPaused]);
+
+  // Reset full game state ONLY when starting a brand new run (runId increments)
+  useEffect(() => {
+    if (runId <= 0) return;
+
+    const canvas = canvasRef.current;
+    if (canvas) {
+      shipPos.current = { x: canvas.width / 2, y: canvas.height * 0.78 };
+      targetPos.current = { x: canvas.width / 2, y: canvas.height * 0.78 };
+    }
+    isPointerActive.current = false;
+    simTimeRef.current = 0;
+
+    integrity.current = 100;
+    score.current = 0;
+    runGems.current = 0;
+    powerupShield.current = 0;
+    powerupShieldTotalRef.current = 0;
+    powerupMagnet.current = 0;
+    powerupSlowMo.current = 0;
+    powerupShoot.current = 0;
+    powerupShootTotalRef.current = 0;
+    bombCooldown.current = 0;
+    mineCooldown.current = 0;
+    lastShipBombTapRef.current = 0;
+    lastStatsSyncTimeRef.current = 0;
+    lastReportedStatsRef.current = { score: -1, gems: -1, integrity: -1 };
+    lastReportedPowerupsRef.current = { shield: -1, magnet: -1, slowmo: -1, shoot: -1 };
+    spaceMines.current = [];
+    bombWaves.current = [];
+
+    hazards.current = [];
+    gems.current = [];
+    powerups.current = [];
+    particles.current = [];
+    lasers.current = [];
+    enemies.current = [];
+    enemyLasers.current = [];
+    enemyMines.current = [];
+    lastRaidSpecialTime.current = 0;
+    lastRaidMeteorShowerTime.current = 0;
+    lastRaidKamikazeFlankTime.current = 0;
+    lastClassicKamikazeTime.current = 0;
+    lastClassicBossMineTime.current = 0;
+    classicCyclePhaseRef.current = 'escalation';
+    classicQuietTimerRef.current = 0;
+    classicMediumBossCountRef.current = 0;
+    classicCycleStageTimeRef.current = 0;
+    lastClassicMediumBossTime.current = 0;
+
+    gameTimer.current = 0;
+    lastSpawnTime.current = 0;
+    lastGemSpawnTime.current = 0;
+    upgradesRef.current = upgrades;
+    unlockedPowerupsRef.current = unlockedPowerups;
+    superPowerupsRef.current = superPowerups;
+    shipUpgradeLevelRef.current = shipUpgradeLevel;
+    gameModeRef.current = gameMode;
+    const raidPowerupInitMult = gameMode === 'raid' ? 1.8 : 1.0;
+    const powerupTypes: (keyof UpgradesState)[] = ['shield', 'magnet', 'slowmo', 'repair', 'shoot', 'bomb', 'mine'];
+    powerupTypes.forEach((t, idx) => {
+      const lvl = upgrades?.[t]?.spawn || 1;
+      let baseWait = 8000 + Math.random() * 24000 + idx * 1000;
+      if (lvl >= 5) {
+        baseWait = 1500 + Math.random() * 2500 + idx * 300;
+      } else if (lvl === 4) {
+        baseWait = 3000 + Math.random() * 4000 + idx * 400;
+      } else if (lvl === 3) {
+        baseWait = 4500 + Math.random() * 7500 + idx * 600;
+      } else if (lvl === 2) {
+        baseWait = 6000 + Math.random() * 14000 + idx * 800;
+      }
+      const shootRarityMult = t === 'shoot' ? 1 / 0.45 : 1.0;
+      const classicRepairMult =
+        gameMode !== 'raid' && t === 'repair' && superPowerups.includes('repair')
+          ? 1 / 0.70
+          : 1.0;
+      powerupSpawnCountdowns.current[t] = baseWait * raidPowerupInitMult * shootRarityMult * classicRepairMult;
+    });
+    lastShootTime.current = 0;
+    lastEnemyFleetTime.current = 0;
+
+    activeTalentTimer.current = 0;
+    lastTalentShootTime.current = 0;
+
+    talentCharge.current = 0;
+    enemyWarningTimer.current = 0;
+    enemyWarningText.current = "";
+    bossActive.current = false;
+    raidWaveRef.current = 1;
+    raidWaveSpawnedRef.current = false;
+    raidWaveDelayRef.current = 1200;
+    nextMegaraidScore.current = 13300;
+    lastMegaRaidTime.current = 0;
+    nextRandomMegaRaidTime.current = (45000 + Math.random() * 45000) / 0.75;
+
+    onWaveChangeRef.current?.(1);
+    onUpdateStatsRef.current(0, 0, 100);
+  }, [runId]);
 
   useEffect(() => {
     activeShipRef.current = activeShip;
@@ -2080,7 +2107,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const initialCanvas = canvasRef.current;
     const cachedCtx = initialCanvas?.getContext('2d', { alpha: false }) ?? null;
 
-    const loop = (timestamp: number) => {
+    const loop = (rawTimestamp: number) => {
       const canvas = canvasRef.current;
       const ctx = cachedCtx || canvas?.getContext('2d', { alpha: false });
       if (!canvas || !ctx) {
@@ -2088,8 +2115,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return;
       }
 
-      const deltaTime = Math.min(40, Math.max(1, timestamp - lastTime));
-      lastTime = timestamp;
+      const rawDeltaTime = Math.min(40, Math.max(1, rawTimestamp - lastTime));
+      lastTime = rawTimestamp;
+      const paused = isPausedRef.current;
+      if (!paused) {
+        simTimeRef.current += rawDeltaTime;
+      }
+      const deltaTime = paused ? 0 : rawDeltaTime;
+      const timestamp = simTimeRef.current;
       const frameScale = deltaTime / 16.67;
 
       // 1. CLEAR AND SLATE COSMIC MATTE
@@ -2102,10 +2135,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
 
-      // 2. PARALLAX STARFIELD MOVEMENT & DRAWING (fast rect rendering)
+      // 2. PARALLAX STARFIELD MOVEMENT & DRAWING (frozen when paused)
       const starList = stars.current;
       const starSpeedCoeff = powerupSlowMo.current > 0 ? getSlowMoCoefficient() : 1.0;
-      const starMoveScale = starSpeedCoeff * (deltaTime / 12);
+      const starMoveScale = paused ? 0 : starSpeedCoeff * (deltaTime / 12);
       for (let i = 0; i < starList.length; i++) {
         const star = starList[i];
         star.y += star.speed * starMoveScale;
@@ -3020,7 +3053,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // B. MOVEMENT & COLLECT OF GEMS
       // Safe anti-lag reward stack: sanitize values & coordinates and merge nearby clusters cleanly
-      if (gems.current.length > 65) {
+      if (isPlayingRef.current && gems.current.length > 65) {
         const mergePass = (inputGems: Gem[], mergeDistance: number, passTag: string): Gem[] => {
           const stackedGems: Gem[] = [];
           const processed = new Set<number>();
@@ -3578,7 +3611,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.stroke();
             ctx.restore();
 
-            if (elapsed >= 720) {
+            if (isPlayingRef.current && elapsed >= 720) {
               const dxT = tx - enemy.x;
               const dyT = Math.max(80, ty - enemy.y);
               const mag = Math.hypot(dxT, dyT) || 1;
@@ -3592,7 +3625,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             // Charging rapidly!
             enemy.x += enemy.vx * slowCoeff * (deltaTime / 12);
             enemy.y += enemy.vy * slowCoeff * (deltaTime / 12);
-            if (Math.random() < 0.65) {
+            if (isPlayingRef.current && Math.random() < 0.65) {
               particles.current.push({
                 x: enemy.x,
                 y: enemy.y - 10,
@@ -4237,7 +4270,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // 0. Talent lasers intercept and destroy incoming enemy bullets (requires Ship Upgrade Lv4)
-        if (laser.isTalent && (shipUpgradeLevelRef.current || 0) >= 4 && enemyLasers.current.length > 0) {
+        if (isPlayingRef.current && laser.isTalent && (shipUpgradeLevelRef.current || 0) >= 4 && enemyLasers.current.length > 0) {
           enemyLasers.current = enemyLasers.current.filter((bul) => {
             const hitBullet = Math.hypot(laser.x - bul.x, laser.y - bul.y) < laser.radius + (bul.radius || 5) + 10;
             if (hitBullet) {
@@ -4259,6 +4292,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // 1. Check hitting hazards
+        if (isPlayingRef.current) {
         for (let h = 0; h < hazards.current.length; h++) {
           const haz = hazards.current[h];
           const ldx = laser.x - haz.x;
@@ -4396,20 +4430,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             return false;
           }
         }
+        }
 
         return laser.y > -40;
       });
 
       // F2. MOVEMENT, RENDERING & DETONATION OF SPACE MINES (Explode on non-player impact)
       spaceMines.current = spaceMines.current.filter((mine) => {
-        mine.life -= deltaTime;
-        if (mine.life <= 0) return false;
+        if (!paused) {
+          mine.life -= deltaTime;
+          if (mine.life <= 0) return false;
 
-        mine.vx *= 0.965;
-        mine.vy *= 0.965;
-        mine.x += mine.vx * (deltaTime / 12);
-        mine.y += mine.vy * (deltaTime / 12) - 0.15 * (deltaTime / 12);
-        mine.spin += 0.06 * (deltaTime / 12);
+          mine.vx *= 0.965;
+          mine.vy *= 0.965;
+          mine.x += mine.vx * (deltaTime / 12);
+          mine.y += mine.vy * (deltaTime / 12) - 0.15 * (deltaTime / 12);
+          mine.spin += 0.06 * (deltaTime / 12);
+        }
 
         // Bounce gently off side walls
         if (mine.x < 16) {
@@ -4448,6 +4485,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Check collision with non-player bodies (hazards, enemies, or enemy explosive mines)
         let detonated = false;
+        if (isPlayingRef.current) {
         for (let h = 0; h < hazards.current.length; h++) {
           const haz = hazards.current[h];
           const d = Math.hypot(mine.x - haz.x, mine.y - haz.y);
@@ -4476,6 +4514,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               break;
             }
           }
+        }
         }
 
         if (detonated) {
@@ -4592,7 +4631,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       });
 
       // G. DRAW MAGNETIC FIELDS & ATMOSPHERIC ARCS ON SHIP
-      if (isPlayingRef.current) {
+      if (isPlayingRef.current || isPausedRef.current) {
         if (powerupMagnet.current > 0) {
           const mRadius = getMagnetRadius();
           const pulseRadius = mRadius - ((timestamp % 1000) / 1000) * (mRadius * 0.6);
@@ -4627,7 +4666,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // H. DRAW SPACESHIP ORNAMENTATION
-      if (isPlayingRef.current) {
+      if (isPlayingRef.current || isPausedRef.current) {
         ctx.save();
         ctx.translate(shipPos.current.x, shipPos.current.y);
         
@@ -4768,7 +4807,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ctx.globalAlpha = 1;
 
       // J. RENDERING HUD WARNING AND TALENT GAUGE BUTTONS
-      if (isPlayingRef.current) {
+      if (isPlayingRef.current || isPausedRef.current) {
         
         // 1. Alerting Text Warning banner (Scanning alarm overlay)
         if (enemyWarningTimer.current > 0) {

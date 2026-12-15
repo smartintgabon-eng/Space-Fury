@@ -53,6 +53,7 @@ const SUPER_POWERUP_COSTS: Partial<Record<PowerUpType, number>> = {
 export default function App() {
   // Game state controllers
   const [gameState, setGameState] = useState<'menu' | 'playing' | 'gameover'>('menu');
+  const [runId, setRunId] = useState<number>(0);
   const [selectedGameMode, setSelectedGameMode] = useState<GameMode>('infinite');
   const [currentWave, setCurrentWave] = useState<number>(1);
 
@@ -553,6 +554,7 @@ export default function App() {
     setIsNewRecordThisRun(false);
     setIsPaused(false);
     setPowerupDurations({ shield: 0, magnet: 0, slowmo: 0, shoot: 0 });
+    setRunId((prev) => prev + 1);
     
     setGameState('playing');
   };
@@ -810,6 +812,8 @@ export default function App() {
         ) : (
           <GameCanvas
             isPlaying={gameState === 'playing' && !isPaused}
+            isPaused={gameState === 'playing' && isPaused}
+            runId={runId}
             activeShip={activeShip}
             upgrades={upgrades}
             unlockedPowerups={unlockedPowerups}
